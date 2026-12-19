@@ -1,0 +1,524 @@
+import { db, HttpError, must, newToken, sha256, randomCode, loadPricingConfig, str, optStr, logEvent, notify, rateLimit } from './core';
+import { priceQuote, toPublic, channelFor, type Tier, type ManualOverride, type QuoteResult } from '../../../src/shared/pricing';
+import { normalizePhone, isCPF, isCNPJ, onlyDigits, isEmail, isPlate, normalizePlate, fmtDoc, fmtPhone } from '../../../src/shared/validators';
+import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
+import { renderContract } from '../../../src/shared/contract';
+import { fmtBRL } from '../../../src/shared/money';
+
+type Tenant = { id: string; slug: string; name: string; code_prefix: string };
+const PARTNER_LINKS = ['none', 'xgs', 'marte', 'combo'] as const;
+const DAY = 86400000;
+
+export interface CreateQuoteInput {
+  customer_type: 'pf' | 'pj' | 'frota'; contact_name: string; company_name?: string; trade_name?: string; responsible_name?: string;
+  document?: string; whatsapp: string; email?: string; city: string; partner_link: (typeof PARTNER_LINKS)[number];
+  partner_offer_id?: string; term: number;
+  items: { category_id: string; brand_id?: string; brand_name?: string; model_id?: string; model_name?: string; year?: number; quantity: number }[];
+  consent: boolean; ref?: string; utm_source?: string; utm_medium?: string; utm_campaign?: string;
+}
+
+export function validateQuoteInput(b: any): CreateQuoteInput {
+  const errors: string[] = [];
+  const customer_type = b.customer_type;
+  if (!['pf', 'pj', 'frota'].includes(customer_type)) errors.push('Tipo de cliente inválido');
+  const contact_name = str(b.contact_name, 120);
+  if (contact_name.length < 3) errors.push('Informe seu nome');
+  const company_name = str(b.company_name, 160);
+  if (customer_type !== 'pf' && company_name.length < 2) errors.push('Informe a razão social / empresa');
+  const whatsapp = normalizePhone(str(b.whatsapp, 30));
+  if (!whatsapp) errors.push('WhatsApp inválido');
+  const city = str(b.city, 80);
+  if (city.length < 2) errors.push('Informe a cidade');
+  const document = onlyDigits(str(b.document, 20));
+  if (document && !(document.length === 11 ? isCPF(document) : isCNPJ(document))) errors.push('CPF/CNPJ inválido');
+  const email = str(b.email, 160);
+  if (email && !isEmail(email)) errors.push('E-mail inválido');
+  const partner_link = PARTNER_LINKS.includes(b.partner_link) ? b.partner_link : 'none';
+  const term = Number(b.term);
+  if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 50) errors.push('Adicione de 1 a 50 linhas de veículos');
+  const items = (Array.isArray(b.items) ? b.items : []).slice(0, 50).map((i: any) => ({
+    category_id: str(i.category_id, 40), brand_id: optStr(i.brand_id, 40) ?? undefined, brand_name: optStr(i.brand_name, 60) ?? undefined,
+    model_id: optStr(i.model_id, 40) ?? undefined, model_name: optStr(i.model_name, 80) ?? undefined,
+    year: i.year ? Math.trunc(Number(i.year)) : undefined, quantity: Math.trunc(Number(i.quantity) || 0),
+  }));
+  if (items.some((i: any) => !i.category_id || i.quantity < 1 || i.quantity > 5000)) errors.push('Quantidade de veículos inválida');
+  if (items.some((i: any) => i.year && (i.year < 1950 || i.year > new Date().getFullYear() + 1))) errors.push('Ano do veículo inválido');
+  if (b.consent !== true) errors.push('É necessário autorizar o uso dos dados para gerar a proposta');
+  if (errors.length) throw new HttpError(422, errors.join('. '));
+  return {
+    customer_type, contact_name, company_name: company_name || undefined, trade_name: optStr(b.trade_name, 160) ?? undefined,
+    responsible_name: optStr(b.responsible_name, 120) ?? undefined, document: document || undefined, whatsapp: whatsapp!, email: email || undefined,
+    city, partner_link, partner_offer_id: optStr(b.partner_offer_id, 40) ?? undefined, term, items, consent: true,
+    ref: optStr(b.ref, 40)?.toLowerCase() ?? undefined, utm_source: optStr(b.utm_source, 80) ?? undefined,
+    utm_medium: optStr(b.utm_medium, 80) ?? undefined, utm_campaign: optStr(b.utm_campaign, 80) ?? undefined,
+  };
+}
+
+function totalsFor(pr: QuoteResult, tier: Tier | null) {
+  if (!tier) return { adhesion_total_cents: null, monthly_total_cents: null, contract_total_cents: null };
+  const t = pr.tiers[tier];
+  return { adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
+}
+
+export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta: {
+  ip_hash?: string; user_agent?: string; manual?: { user_id: string; manualDiscountBp?: number; overrides?: ManualOverride[]; marginOverride?: boolean; notes?: string };
+}) {
+  const sb = db();
+  const cfg = await loadPricingConfig(tenant.id);
+  const s = cfg.settings;
+  const catIds = new Set(cfg.categories.map((c) => c.id));
+  if (input.items.some((i) => !catIds.has(i.category_id))) throw new HttpError(422, 'Categoria de veículo inválida');
+  const term = cfg.allowedTerms.includes(input.term) ? input.term : s.default_term;
+
+  // Catálogo: valida modelo/marca e resolve imagem
+  const modelIds = input.items.map((i) => i.model_id).filter(Boolean) as string[];
+  const brandIds = input.items.map((i) => i.brand_id).filter(Boolean) as string[];
+  const [models, brands] = await Promise.all([
+    modelIds.length ? sb.from('vehicle_models').select('id,name,brand_id,category_id,image_url').eq('tenant_id', tenant.id).in('id', modelIds) : { data: [], error: null },
+    brandIds.length ? sb.from('vehicle_brands').select('id,name').eq('tenant_id', tenant.id).in('id', brandIds) : { data: [], error: null },
+  ]);
+  const mMap = new Map((must(models as any) as any[]).map((m) => [m.id, m]));
+  const bMap = new Map((must(brands as any) as any[]).map((b) => [b.id, b]));
+
+  let offerLabel: string | null = null;
+  if (input.partner_offer_id && input.partner_link !== 'none') {
+    const o = await sb.from('partner_offers').select('name').eq('tenant_id', tenant.id).eq('id', input.partner_offer_id).maybeSingle();
+    offerLabel = o.data?.name ?? null;
+  }
+
+  const channel = channelFor(input.partner_link);
+  const keyed = input.items.map((it, idx) => ({ ...it, key: `i${idx}` }));
+  const pr = priceQuote(cfg, {
+    items: keyed.map((i) => ({ key: i.key, category_id: i.category_id, quantity: i.quantity })), channel, term,
+    manualDiscountBp: meta.manual?.manualDiscountBp, overrides: meta.manual?.overrides,
+  });
+  // Ofertas manuais abaixo da margem só com autorização explícita do proprietário
+  if (meta.manual?.marginOverride) {
+    for (const t of ['essencial', 'premium'] as Tier[]) {
+      const tr = pr.tiers[t];
+      if (tr.reason === 'below_margin') { tr.available = true; tr.reason = undefined; }
+    }
+  }
+  const pub = toPublic(pr);
+  const anyAvailable = pr.tiers.essencial.available || pr.tiers.premium.available;
+  const custom = pr.customItemKeys.length > 0 || !anyAvailable;
+
+  const token = newToken();
+  const now = Date.now();
+  const cat = new Map(cfg.categories.map((c) => [c.id, c]));
+  let quote: any = null;
+  for (let attempt = 0; attempt < 5 && !quote; attempt++) {
+    const d = new Date();
+    const code = `${tenant.code_prefix}-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}-${randomCode(5)}`;
+    const r = await sb.from('quotes').insert({
+      tenant_id: tenant.id, code, token_hash: sha256(token),
+      link_expires_at: new Date(now + s.link_expiry_days * DAY).toISOString(),
+      valid_until: new Date(now + s.proposal_validity_days * DAY).toISOString(),
+      customer_type: input.customer_type, contact_name: input.contact_name, company_name: input.company_name ?? null,
+      trade_name: input.trade_name ?? null, responsible_name: input.responsible_name ?? null, document: input.document ?? null,
+      whatsapp: input.whatsapp, email: input.email ?? null, city: input.city,
+      partner_link: input.partner_link, partner_offer_label: offerLabel, requested_channel: channel, channel, term_months: term,
+      pricing: pub, has_custom_items: pr.customItemKeys.length > 0,
+      quote_status: custom ? 'custom_analysis' : 'generated',
+      ref_code: input.ref ?? null, utm_source: input.utm_source ?? null, utm_medium: input.utm_medium ?? null, utm_campaign: input.utm_campaign ?? null,
+      consent_at: new Date().toISOString(), consent_version: s.consent_version,
+      ip_hash: meta.ip_hash ?? null, user_agent: meta.user_agent?.slice(0, 300) ?? null,
+      is_manual: !!meta.manual, margin_override: !!meta.manual?.marginOverride, created_by: meta.manual?.user_id ?? null,
+      assigned_to: meta.manual?.user_id ?? null, notes: meta.manual?.notes ?? null,
+    }).select('id,code').single();
+    if (r.error) { if (r.error.code === '23505') continue; console.error(r.error); throw new HttpError(500, 'Não foi possível registrar o orçamento'); }
+    quote = r.data;
+  }
+  if (!quote) throw new HttpError(500, 'Não foi possível gerar o código do orçamento');
+
+  const items = keyed.map((it, idx) => {
+    const m = it.model_id ? mMap.get(it.model_id) : null;
+    const b = it.brand_id ? bMap.get(it.brand_id) : null;
+    const c = cat.get(it.category_id)!;
+    const validModel = m && m.category_id === it.category_id ? m : null;
+    return {
+      tenant_id: tenant.id, quote_id: quote.id, category_id: it.category_id, category_slug: c.slug, category_name: c.name,
+      brand_id: b?.id ?? null, brand_name: b?.name ?? it.brand_name ?? null, model_id: validModel?.id ?? null,
+      model_name: validModel?.name ?? it.model_name ?? null, year: it.year ?? null, quantity: it.quantity,
+      image_url: validModel?.image_url ?? null, is_generic_image: !validModel?.image_url,
+      pricing: { key: it.key, essencial: pub.tiers.essencial.lines.find((l) => l.key === it.key) ?? null, premium: pub.tiers.premium.lines.find((l) => l.key === it.key) ?? null },
+      sort: idx,
+    };
+  });
+  must(await sb.from('quote_items').insert(items), 'Falha ao salvar veículos do orçamento');
+  must(await sb.from('quote_financials').insert({
+    quote_id: quote.id, tenant_id: tenant.id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
+    snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: new Date().toISOString() },
+  }), 'Falha ao salvar análise financeira');
+
+  await logEvent(tenant.id, quote.id, 'created', meta.manual ? 'Proposta manual criada pela equipe' : 'Orçamento gerado pelo simulador', { ref: input.ref }, meta.manual ? 'staff' : 'client', meta.manual?.user_id);
+  const who = input.company_name || input.contact_name;
+  await notify(tenant.id, custom ? 'custom_quote' : 'new_quote', custom ? 'Orçamento para análise personalizada' : 'Novo orçamento',
+    `${who} — ${pr.totalVehicles} veículo(s) — ${quote.code}`, `/admin/orcamentos/${quote.id}`);
+  return { token, code: quote.code, id: quote.id };
+}
+
+// ================== PROPOSTA (acesso individual) ==================
+async function loadByToken(token: string) {
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) throw new HttpError(404, 'Proposta não encontrada');
+  const r = await db().from('quotes').select('*').eq('token_hash', sha256(token)).maybeSingle();
+  if (!r.data) throw new HttpError(404, 'Proposta não encontrada');
+  if (new Date(r.data.link_expires_at) < new Date()) throw new HttpError(410, 'Este link expirou. Solicite um novo link pelo WhatsApp.');
+  return r.data as any;
+}
+
+function isVerified(q: any, code: string | null) {
+  return !!code && onlyDigits(code).length === 4 && onlyDigits(q.whatsapp).slice(-4) === onlyDigits(code);
+}
+
+async function requireVerify(q: any, code: string | null) {
+  if (isVerified(q, code)) return;
+  // Somente tentativas erradas contam: 8 a cada 15 min e 20 por dia por proposta
+  await rateLimit(`verifyfail:${q.id}`, 8, 900);
+  await rateLimit(`verifyfail-day:${q.id}`, 20, 86400);
+  throw new HttpError(403, 'Confirme os 4 últimos dígitos do WhatsApp informado no orçamento.', 'verify');
+}
+
+async function tenantBundle(tenantId: string) {
+  const sb = db();
+  const [settings, tenant, benefits, campaign] = await Promise.all([
+    sb.from('tenant_settings').select('*').eq('tenant_id', tenantId).single(),
+    sb.from('tenants').select('name,legal_name,document,slug').eq('id', tenantId).single(),
+    sb.from('benefits').select('scope,title,description,conditional,condition_note,icon,sort').eq('tenant_id', tenantId).eq('active', true).order('sort'),
+    sb.from('campaigns').select('name,headline,description,starts_at,ends_at').eq('tenant_id', tenantId).eq('active', true).limit(5),
+  ]);
+  const now = new Date();
+  const camp = (campaign.data ?? []).find((c: any) => (!c.starts_at || new Date(c.starts_at) <= now) && (!c.ends_at || new Date(c.ends_at) >= now)) ?? null;
+  return { settings: settings.data as any, tenant: tenant.data as any, benefits: benefits.data ?? [], campaign: camp };
+}
+
+function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
+  const t = q.selected_tier as Tier;
+  const tr = q.pricing.tiers[t];
+  const addr = customer ? [`${customer.address_street ?? ''}, ${customer.address_number ?? ''}`, customer.address_complement, customer.address_district,
+    `${customer.address_city ?? ''}/${customer.address_state ?? ''}`, customer.address_zip ? `CEP ${customer.address_zip}` : null].filter(Boolean).join(' — ') : '';
+  const benefits = bundle.benefits.filter((b: any) => b.scope === t || b.scope === 'general' || b.scope === 'campaign' || (t === 'premium' && b.scope === 'essencial'))
+    .map((b: any) => `• ${b.title}${b.conditional && b.condition_note ? ` (${b.condition_note})` : ''}`).join('\n');
+  const s = bundle.settings;
+  return {
+    'empresa.nome': bundle.tenant.legal_name || bundle.tenant.name, 'empresa.documento': bundle.tenant.document ? fmtDoc(bundle.tenant.document) : '',
+    'empresa.endereco': [s.address, s.city && `${s.city}/${s.state ?? ''}`].filter(Boolean).join(' — '),
+    'contratante.nome': customer?.name ?? '', 'contratante.fantasia': customer?.trade_name ?? '', 'contratante.documento': fmtDoc(customer?.document),
+    'contratante.responsavel': customer?.responsible_name ?? customer?.name ?? '', 'contratante.responsavel_documento': fmtDoc(customer?.responsible_document ?? customer?.document),
+    'contratante.endereco': addr, 'contratante.telefone': fmtPhone(customer?.phone), 'contratante.email': customer?.email ?? '',
+    'plano.nome': t === 'premium' ? 'Premium' : 'Essencial', 'plano.prazo': String(q.term_months),
+    'plano.adesao': fmtBRL(tr.adhesion), 'plano.mensalidade': fmtBRL(tr.monthly), 'plano.total_contrato': fmtBRL(tr.contractTotal),
+    'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ')} ${v.year ?? ''} — Placa ${v.plate ?? '—'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''}`).join('\n'),
+    'veiculos.quantidade': String(vehicles.length), beneficios: benefits, 'proposta.codigo': q.code,
+    data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' }),
+  };
+}
+
+async function tryPrepareContract(q: any) {
+  const sb = db();
+  const tpl = await sb.from('contract_templates').select('*').eq('tenant_id', q.tenant_id).eq('status', 'approved').order('approved_at', { ascending: false }).limit(1).maybeSingle();
+  if (!tpl.data) return false;
+  const bundle = await tenantBundle(q.tenant_id);
+  const customer = q.customer_id ? (await sb.from('customers').select('*').eq('id', q.customer_id).single()).data : null;
+  const vehicles = must(await sb.from('vehicles').select('*').eq('quote_id', q.id).order('created_at')) as any[];
+  const { text } = renderContract(tpl.data.body, contractVars(q, bundle, customer, vehicles));
+  const row = { tenant_id: q.tenant_id, quote_id: q.id, customer_id: q.customer_id, template_id: tpl.data.id, template_version: tpl.data.version,
+    rendered_body: text, body_sha256: sha256(text), status: 'awaiting_acceptance' };
+  const existing = await sb.from('contracts').select('id,status').eq('quote_id', q.id).maybeSingle();
+  if (existing.data?.status === 'accepted') return true;
+  if (existing.data) must(await sb.from('contracts').update(row).eq('id', existing.data.id));
+  else must(await sb.from('contracts').insert(row));
+  must(await sb.from('quotes').update({ contract_status: 'awaiting_acceptance' }).eq('id', q.id));
+  q.contract_status = 'awaiting_acceptance';
+  return true;
+}
+
+export async function getProposal(token: string, verifyCode: string | null) {
+  const sb = db();
+  const q = await loadByToken(token);
+  if (q.contract_status === 'awaiting_template') await tryPrepareContract(q);
+  const [items, bundle, pv] = await Promise.all([
+    sb.from('quote_items').select('id,category_id,category_slug,category_name,brand_name,model_name,year,quantity,image_url,is_generic_image,pricing,sort').eq('quote_id', q.id).order('sort'),
+    tenantBundle(q.tenant_id),
+    sb.from('partner_validations').select('status,due_at,decided_at').eq('quote_id', q.id).order('created_at', { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const cats = await sb.from('vehicle_categories').select('id,kind,generic_image_url').eq('tenant_id', q.tenant_id);
+  const catMap = new Map((cats.data ?? []).map((c: any) => [c.id, c]));
+  const s = bundle.settings;
+  const verified = isVerified(q, verifyCode);
+  if (verifyCode && !verified) { await rateLimit(`verifyfail:${q.id}`, 8, 900); await rateLimit(`verifyfail-day:${q.id}`, 20, 86400); }
+  const stage = stageOf(q);
+
+  let sensitive: any = null;
+  if (verified) {
+    const [contract, payments, installation, vehicles] = await Promise.all([
+      sb.from('contracts').select('rendered_body,body_sha256,status,accepted_at,template_version').eq('quote_id', q.id).maybeSingle(),
+      sb.from('payments').select('id,kind,installment,amount_cents,due_date,status,txid,rejection_reason').eq('quote_id', q.id).order('installment'),
+      sb.from('installations').select('status,scheduled_date,scheduled_time,address').eq('quote_id', q.id).maybeSingle(),
+      sb.from('vehicles').select('quote_item_id,brand_name,model_name,year,plate,color,chassis,renavam,status').eq('quote_id', q.id).order('created_at'),
+    ]);
+    const customer = q.customer_id ? (await sb.from('customers').select('person_type,name,trade_name,document,responsible_name,responsible_document,email,phone,address_zip,address_street,address_number,address_complement,address_district,address_city,address_state').eq('id', q.customer_id).single()).data : null;
+    sensitive = {
+      customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [],
+      pix: s.pix_key ? { key: s.pix_key, key_type: s.pix_key_type, beneficiary: s.pix_beneficiary, city: s.pix_city, instructions: s.pix_instructions } : null,
+    };
+  }
+
+  return {
+    quote: {
+      code: q.code, created_at: q.created_at, valid_until: q.valid_until, customer_type: q.customer_type, contact_name: q.contact_name,
+      company_name: q.company_name, trade_name: q.trade_name, responsible_name: q.responsible_name, city: q.city,
+      partner_link: q.partner_link, partner_offer_label: q.partner_offer_label, channel: q.channel, requested_channel: q.requested_channel,
+      term_months: q.term_months, selected_tier: q.selected_tier, has_custom_items: q.has_custom_items,
+      quote_status: q.quote_status, partner_status: q.partner_status, contract_status: q.contract_status, payment_status: q.payment_status,
+      installation_status: q.installation_status, client_status: q.client_status, stage,
+      whatsapp_hint: `••••${onlyDigits(q.whatsapp).slice(-4).replace(/\d/g, '•')}`.slice(0, 8),
+    },
+    items: (items.data ?? []).map((i: any) => ({ ...i, kind: (catMap.get(i.category_id) as any)?.kind ?? 'car',
+      image_url: i.image_url || (catMap.get(i.category_id) as any)?.generic_image_url || null })),
+    pricing: q.pricing,
+    benefits: bundle.benefits, campaign: bundle.campaign,
+    partnerValidation: pv.data ? { status: pv.data.status, due_at: pv.data.due_at } : null,
+    company: { name: s.brand_name, legal_name: bundle.tenant.legal_name, document: bundle.tenant.document, slogan: s.slogan, whatsapp: s.whatsapp,
+      email: s.email, phone: s.phone, city: s.city, state: s.state, logo_url: s.logo_url, logo_light_url: s.logo_light_url,
+      website: s.website, instagram: s.instagram, about: s.about_text, partner_validation_hours: s.partner_validation_hours, allowed_terms: s.allowed_terms },
+    verified, sensitive,
+  };
+}
+
+async function reprice(q: any, opts: { term?: number; channel?: string }) {
+  const tenant = (await db().from('tenants').select('id,slug,name,code_prefix').eq('id', q.tenant_id).single()).data as Tenant;
+  const cfg = await loadPricingConfig(tenant.id);
+  const items = must(await db().from('quote_items').select('id,category_id,quantity,sort').eq('quote_id', q.id).order('sort')) as any[];
+  const term = opts.term ?? q.term_months;
+  if (!cfg.allowedTerms.includes(term)) throw new HttpError(422, 'Prazo indisponível');
+  const channel = (opts.channel ?? q.channel) as any;
+  const keyed = items.map((i, idx) => ({ id: i.id, key: `i${idx}`, category_id: i.category_id, quantity: i.quantity }));
+  const pr = priceQuote(cfg, { items: keyed, channel, term });
+  const pub = toPublic(pr);
+  const sb = db();
+  must(await sb.from('quotes').update({
+    pricing: pub, term_months: term, channel, valid_until: new Date(Date.now() + cfg.settings.proposal_validity_days * DAY).toISOString(),
+    quote_status: pr.customItemKeys.length || !(pr.tiers.essencial.available || pr.tiers.premium.available) ? 'custom_analysis' : q.quote_status === 'expired' ? 'generated' : q.quote_status,
+    ...(q.selected_tier ? totalsFor(pr, pr.tiers[q.selected_tier as Tier].available ? q.selected_tier : null) : {}),
+    ...(q.selected_tier && !pr.tiers[q.selected_tier as Tier].available ? { selected_tier: null } : {}),
+  }).eq('id', q.id));
+  for (const k of keyed) {
+    await sb.from('quote_items').update({ pricing: { key: k.key, essencial: pub.tiers.essencial.lines.find((l) => l.key === k.key) ?? null, premium: pub.tiers.premium.lines.find((l) => l.key === k.key) ?? null } }).eq('id', k.id);
+  }
+  must(await sb.from('quote_financials').upsert({ quote_id: q.id, tenant_id: q.tenant_id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
+    snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: new Date().toISOString() }, computed_at: new Date().toISOString() }));
+  return pr;
+}
+
+const PROOF_MIME: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+function sniffMime(buf: Buffer): string | null {
+  if (buf.subarray(0, 4).toString() === '%PDF') return 'application/pdf';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  return null;
+}
+
+export async function proposalAction(token: string, body: any, meta: { ip_hash: string; user_agent: string }) {
+  const sb = db();
+  const q = await loadByToken(token);
+  const action = str(body.action, 40);
+  const verify = str(body.verify, 10) || null;
+  const stage = stageOf(q);
+  const tenantId = q.tenant_id;
+  await rateLimit(`act:${meta.ip_hash}`, 60, 600);
+
+  switch (action) {
+    case 'verify': {
+      await requireVerify(q, verify);
+      await logEvent(tenantId, q.id, 'verified', 'Identidade confirmada no link da proposta');
+      return { ok: true };
+    }
+    case 'change_term':
+    case 'renew': {
+      if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'A proposta já está em contratação');
+      const term = action === 'renew' ? q.term_months : Number(body.term);
+      await reprice(q, { term });
+      await logEvent(tenantId, q.id, action, action === 'renew' ? 'Cliente renovou a proposta' : `Cliente alterou o prazo para ${term} meses`);
+      return { ok: true };
+    }
+    case 'request_contract': {
+      const tier = body.tier as Tier;
+      if (!['essencial', 'premium'].includes(tier)) throw new HttpError(422, 'Plano inválido');
+      if (stage === 'expired') throw new HttpError(409, 'Proposta expirada. Atualize a proposta para continuar.');
+      if (q.has_custom_items || q.quote_status === 'custom_analysis') throw new HttpError(409, 'Esta proposta requer análise personalizada da equipe');
+      if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'Contratação já solicitada');
+      const t = q.pricing.tiers[tier];
+      if (!t?.available) throw new HttpError(409, 'Plano indisponível para esta proposta');
+      const totals = { selected_tier: tier, adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
+      if (needsPartnerValidation(q.channel) && q.partner_status !== 'approved') {
+        const s = (await sb.from('tenant_settings').select('partner_validation_hours').eq('tenant_id', tenantId).single()).data as any;
+        const due = new Date(Date.now() + s.partner_validation_hours * 3600000).toISOString();
+        const slugs = q.channel === 'combo' ? ['xgs', 'marte'] : [q.channel];
+        must(await sb.from('partner_validations').insert(slugs.map((p: string) => ({ tenant_id: tenantId, quote_id: q.id, partner_slug: p, offer_label: p === 'xgs' ? q.partner_offer_label : null, due_at: due }))));
+        must(await sb.from('quotes').update({ ...totals, partner_status: 'pending', pipeline_stage: 'contratacao', quote_status: 'negotiating' }).eq('id', q.id));
+        await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${tier} e aguarda validação do parceiro`);
+        await notify(tenantId, 'partner_validation', 'Validação de parceiro pendente', `${q.company_name || q.contact_name} — ${q.code} (${slugs.join(' + ').toUpperCase()})`, '/admin/validacoes');
+        return { ok: true, pending: true };
+      }
+      must(await sb.from('quotes').update({ ...totals, contract_status: 'data_pending', pipeline_stage: 'contratacao', quote_status: 'negotiating' }).eq('id', q.id));
+      await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${tier}`);
+      await notify(tenantId, 'contract_requested', 'Cliente quer contratar', `${q.company_name || q.contact_name} — ${q.code}`, `/admin/orcamentos/${q.id}`);
+      return { ok: true };
+    }
+    case 'accept_conventional': {
+      if (q.partner_status !== 'rejected') throw new HttpError(409, 'Ação indisponível');
+      if (body.accept !== true) throw new HttpError(422, 'É necessário aceitar os novos valores');
+      const pr = await reprice({ ...q, selected_tier: q.selected_tier }, { channel: 'conventional' });
+      const tier = (q.selected_tier && pr.tiers[q.selected_tier as Tier].available ? q.selected_tier : 'essencial') as Tier;
+      if (!pr.tiers[tier].available) throw new HttpError(409, 'Plano indisponível — nossa equipe entrará em contato');
+      must(await sb.from('quotes').update({ selected_tier: tier, ...totalsFor(pr, tier), contract_status: 'data_pending' }).eq('id', q.id));
+      await logEvent(tenantId, q.id, 'accepted_conventional', 'Cliente aceitou os valores convencionais', { tier, monthly: pr.tiers[tier].monthly });
+      return { ok: true };
+    }
+    case 'submit_contract_data': {
+      await requireVerify(q, verify);
+      if (!['data_pending', 'awaiting_template', 'awaiting_acceptance'].includes(q.contract_status)) throw new HttpError(409, 'Etapa de contratação indisponível');
+      const p = body.person ?? {};
+      const person_type = q.customer_type === 'pf' ? 'pf' : 'pj';
+      const document = onlyDigits(str(p.document, 20));
+      const errs: string[] = [];
+      if (person_type === 'pf' ? !isCPF(document) : !isCNPJ(document)) errs.push(person_type === 'pf' ? 'CPF inválido' : 'CNPJ inválido');
+      const name = str(p.name, 160); if (name.length < 3) errs.push('Nome/razão social obrigatório');
+      const phone = normalizePhone(str(p.phone, 30)); if (!phone) errs.push('Telefone inválido');
+      const email = str(p.email, 160); if (!isEmail(email)) errs.push('E-mail inválido');
+      const respDoc = onlyDigits(str(p.responsible_document, 20));
+      if (person_type === 'pj') {
+        if (str(p.responsible_name, 120).length < 3) errs.push('Informe o responsável legal');
+        if (!isCPF(respDoc)) errs.push('CPF do responsável inválido');
+      }
+      const zip = onlyDigits(str(p.address_zip, 12));
+      if (zip.length !== 8) errs.push('CEP inválido');
+      for (const f of ['address_street', 'address_number', 'address_district', 'address_city']) if (!str(p[f], 120)) errs.push('Endereço incompleto');
+      const uf = str(p.address_state, 2).toUpperCase(); if (!/^[A-Z]{2}$/.test(uf)) errs.push('UF inválida');
+      const items = must(await sb.from('quote_items').select('*').eq('quote_id', q.id).order('sort')) as any[];
+      const expected = items.reduce((s, i) => s + i.quantity, 0);
+      const vs = Array.isArray(body.vehicles) ? body.vehicles.slice(0, expected) : [];
+      if (vs.length !== expected) errs.push(`Informe os dados dos ${expected} veículo(s)`);
+      const plates = new Set<string>();
+      for (const v of vs) {
+        if (!isPlate(str(v.plate, 10))) { errs.push(`Placa inválida: ${str(v.plate, 10) || '(vazia)'}`); continue; }
+        const pl = normalizePlate(v.plate); if (plates.has(pl)) errs.push(`Placa repetida: ${pl}`); plates.add(pl);
+        const y = Number(v.year); if (!(y >= 1950 && y <= new Date().getFullYear() + 1)) errs.push('Ano do veículo inválido');
+        if (!str(v.color, 30)) errs.push('Cor do veículo obrigatória');
+        if (!items.find((i) => i.id === v.quote_item_id)) errs.push('Veículo não pertence à proposta');
+      }
+      if (errs.length) throw new HttpError(422, [...new Set(errs)].join('. '));
+      // Verifica distribuição por item
+      for (const it of items) if (vs.filter((v: any) => v.quote_item_id === it.id).length !== it.quantity) throw new HttpError(422, 'Quantidade de veículos por categoria não confere com a proposta');
+
+      const customerRow = {
+        tenant_id: tenantId, person_type, name, trade_name: optStr(p.trade_name, 160), document,
+        responsible_name: person_type === 'pj' ? str(p.responsible_name, 120) : name, responsible_document: person_type === 'pj' ? respDoc : document,
+        email, phone, address_zip: zip, address_street: str(p.address_street, 160), address_number: str(p.address_number, 20),
+        address_complement: optStr(p.address_complement, 80), address_district: str(p.address_district, 80), address_city: str(p.address_city, 80), address_state: uf,
+        status: 'contracting',
+      };
+      const existing = await sb.from('customers').select('id,status').eq('tenant_id', tenantId).eq('document', document).maybeSingle();
+      let customerId: string;
+      if (existing.data) {
+        customerId = existing.data.id;
+        const { status: _s, ...upd } = customerRow;
+        must(await sb.from('customers').update(existing.data.status === 'active' ? upd : customerRow).eq('id', customerId));
+      } else customerId = (must(await sb.from('customers').insert(customerRow).select('id').single()) as any).id;
+
+      must(await sb.from('vehicles').delete().eq('quote_id', q.id).eq('status', 'pending_install'));
+      must(await sb.from('vehicles').insert(vs.map((v: any) => {
+        const it = items.find((i) => i.id === v.quote_item_id)!;
+        const line = it.pricing?.[q.selected_tier];
+        return { tenant_id: tenantId, customer_id: customerId, quote_id: q.id, quote_item_id: it.id, category_id: it.category_id, category_name: it.category_name,
+          brand_name: optStr(v.brand_name, 60) ?? it.brand_name, model_name: optStr(v.model_name, 80) ?? it.model_name, year: Number(v.year),
+          plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), tier: line?.appliedTier ?? q.selected_tier };
+      })));
+      must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, submitted_at: new Date().toISOString() } }).eq('id', q.id));
+      q.customer_id = customerId;
+      const ready = await tryPrepareContract(q);
+      if (!ready) {
+        must(await sb.from('quotes').update({ contract_status: 'awaiting_template' }).eq('id', q.id));
+        await notify(tenantId, 'contract_template', 'Contrato aguardando modelo oficial', `${name} — ${q.code}: dados enviados, aprove o modelo contratual para liberar o aceite.`, '/admin/contratos');
+      }
+      await logEvent(tenantId, q.id, 'contract_data', 'Cliente enviou os dados para o contrato');
+      return { ok: true, ready };
+    }
+    case 'accept_contract': {
+      await requireVerify(q, verify);
+      if (q.contract_status !== 'awaiting_acceptance') throw new HttpError(409, 'Contrato indisponível para aceite');
+      if (body.agree !== true) throw new HttpError(422, 'É necessário declarar que leu e concorda com o contrato');
+      const c = (await sb.from('contracts').select('*').eq('quote_id', q.id).single()).data as any;
+      if (!c || c.status !== 'awaiting_acceptance') throw new HttpError(409, 'Contrato indisponível');
+      if (str(body.sha256, 80) !== c.body_sha256) throw new HttpError(409, 'O contrato foi atualizado. Recarregue a página e leia a versão atual.');
+      const customer = (await sb.from('customers').select('document,name').eq('id', q.customer_id).single()).data as any;
+      const doc = onlyDigits(str(body.document, 20));
+      if (doc !== customer.document && doc !== onlyDigits(q.contract_data?.person?.responsible_document)) throw new HttpError(422, 'Documento não confere com o contratante');
+      const acceptedName = str(body.name, 160);
+      if (acceptedName.length < 3) throw new HttpError(422, 'Informe seu nome completo');
+      const at = new Date().toISOString();
+      must(await sb.from('contracts').update({ status: 'accepted', accepted_at: at, accepted_ip_hash: meta.ip_hash, accepted_user_agent: meta.user_agent.slice(0, 300),
+        accepted_name: acceptedName, accepted_document: doc,
+        evidence: { method: 'aceite_eletronico_link_individual', at, body_sha256: c.body_sha256, template_id: c.template_id, template_version: c.template_version,
+          identity_check: 'ultimos_4_digitos_whatsapp', ip_hash: meta.ip_hash, user_agent: meta.user_agent.slice(0, 300), quote_code: q.code } }).eq('id', c.id));
+      const txid = `${q.code}ADS`.replace(/[^A-Za-z0-9]/g, '').slice(0, 25);
+      const pay = await sb.from('payments').insert({ tenant_id: tenantId, quote_id: q.id, contract_id: c.id, customer_id: q.customer_id, kind: 'adhesion', installment: 0,
+        amount_cents: q.adhesion_total_cents, txid }).select('id').single();
+      if (pay.error && pay.error.code !== '23505') throw new HttpError(500, 'Falha ao gerar pagamento');
+      must(await sb.from('quotes').update({ contract_status: 'accepted', payment_status: 'awaiting', pipeline_stage: 'pagamento' }).eq('id', q.id));
+      await logEvent(tenantId, q.id, 'contract_accepted', 'Contrato aceito eletronicamente', { sha256: c.body_sha256 });
+      await notify(tenantId, 'contract_accepted', 'Contrato aceito', `${acceptedName} — ${q.code}. Aguardando pagamento PIX da adesão.`, `/admin/orcamentos/${q.id}`);
+      return { ok: true };
+    }
+    case 'proof_upload_url': {
+      await requireVerify(q, verify);
+      await rateLimit(`proof:${q.id}`, 10, 3600);
+      const mime = str(body.mime, 40); const size = Number(body.size);
+      if (!PROOF_MIME[mime]) throw new HttpError(422, 'Envie PDF, JPG ou PNG');
+      if (!(size > 0 && size <= 5 * 1024 * 1024)) throw new HttpError(422, 'Arquivo deve ter até 5 MB');
+      const pay = (await sb.from('payments').select('id,status').eq('quote_id', q.id).eq('kind', 'adhesion').maybeSingle()).data as any;
+      if (!pay || !['awaiting', 'rejected'].includes(pay.status)) throw new HttpError(409, 'Pagamento não está aguardando comprovante');
+      const path = `${tenantId}/${q.id}/${Date.now()}-${randomCode(6)}.${PROOF_MIME[mime]}`;
+      const r = await sb.storage.from('payment-proofs').createSignedUploadUrl(path);
+      if (r.error) throw new HttpError(500, 'Falha ao preparar envio');
+      return { ok: true, path, token: r.data.token, signedUrl: r.data.signedUrl };
+    }
+    case 'proof_confirm': {
+      await requireVerify(q, verify);
+      const path = str(body.path, 200);
+      if (!path.startsWith(`${tenantId}/${q.id}/`)) throw new HttpError(422, 'Arquivo inválido');
+      const pay = (await sb.from('payments').select('id,status').eq('quote_id', q.id).eq('kind', 'adhesion').maybeSingle()).data as any;
+      if (!pay || !['awaiting', 'rejected'].includes(pay.status)) throw new HttpError(409, 'Pagamento não está aguardando comprovante');
+      const dl = await sb.storage.from('payment-proofs').download(path);
+      if (dl.error || !dl.data) throw new HttpError(422, 'Arquivo não encontrado. Envie novamente.');
+      const buf = Buffer.from(await dl.data.arrayBuffer());
+      const mime = sniffMime(buf);
+      if (!mime || buf.length > 5 * 1024 * 1024) { await sb.storage.from('payment-proofs').remove([path]); throw new HttpError(422, 'Arquivo inválido. Envie PDF, JPG ou PNG de até 5 MB.'); }
+      const hash = sha256(buf);
+      const ins = await sb.from('payment_proofs').insert({ tenant_id: tenantId, payment_id: pay.id, storage_path: path, mime, size_bytes: buf.length, sha256: hash });
+      if (ins.error) {
+        await sb.storage.from('payment-proofs').remove([path]);
+        if (ins.error.code === '23505') throw new HttpError(409, 'Este comprovante já foi enviado anteriormente.');
+        throw new HttpError(500, 'Falha ao registrar comprovante');
+      }
+      must(await sb.from('payments').update({ status: 'proof_received', rejection_reason: null }).eq('id', pay.id));
+      must(await sb.from('quotes').update({ payment_status: 'proof_received' }).eq('id', q.id));
+      await logEvent(tenantId, q.id, 'proof_received', 'Cliente enviou comprovante PIX');
+      await notify(tenantId, 'proof_received', 'Comprovante PIX recebido', `${q.company_name || q.contact_name} — ${q.code}. Confira a entrada no banco antes de aprovar.`, '/admin/pagamentos');
+      return { ok: true };
+    }
+    default:
+      throw new HttpError(400, 'Ação desconhecida');
+  }
+}
+
+/** Gera novo link de acesso (o anterior deixa de funcionar). */
+export async function regenerateLink(quoteId: string) {
+  const token = newToken();
+  const sb = db();
+  const q = (await sb.from('quotes').select('id,tenant_id,link_expires_at').eq('id', quoteId).single()).data as any;
+  const s = (await sb.from('tenant_settings').select('link_expiry_days').eq('tenant_id', q.tenant_id).single()).data as any;
+  must(await sb.from('quotes').update({ token_hash: sha256(token), link_expires_at: new Date(Date.now() + s.link_expiry_days * DAY).toISOString() }).eq('id', quoteId));
+  return token;
+}

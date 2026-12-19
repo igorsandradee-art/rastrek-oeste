@@ -1,0 +1,26 @@
+import { supabase } from '@/lib/supabase';
+import type { PricingConfig } from '@/shared/pricing';
+
+/** Monta a configuração de precificação (somente perfis com acesso a custos: proprietário/financeiro). */
+export async function loadPricingCfg(tenantId: string): Promise<{ cfg: PricingConfig; settings: any; costs: any; categories: any[] } | null> {
+  const [s, cats, prices, costs, cc, disc] = await Promise.all([
+    supabase.from('tenant_settings').select('*').eq('tenant_id', tenantId).single(),
+    supabase.from('vehicle_categories').select('*').eq('tenant_id', tenantId).order('sort'),
+    supabase.from('price_rules').select('*').eq('tenant_id', tenantId),
+    supabase.from('tenant_costs').select('*').eq('tenant_id', tenantId).maybeSingle(),
+    supabase.from('category_costs').select('*').eq('tenant_id', tenantId),
+    supabase.from('discount_rules').select('*').eq('tenant_id', tenantId),
+  ]);
+  if (!s.data || !costs.data) return null;
+  const st: any = s.data; const c: any = costs.data;
+  const n = (v: any) => (v == null ? null : Number(v));
+  const cfg: PricingConfig = {
+    categories: (cats.data ?? []).filter((x: any) => x.active),
+    prices: (prices.data ?? []).map((p: any) => ({ ...p, adhesion_cents: Number(p.adhesion_cents), monthly_cents: Number(p.monthly_cents) })),
+    costs: Object.fromEntries(Object.entries(c).map(([k, v]) => [k, /cents$|_bp$|count$/.test(k) ? Number(v) : v])) as any,
+    categoryCosts: (cc.data ?? []).map((x: any) => ({ category_id: x.category_id, equipment_cents: n(x.equipment_cents), installation_cents: n(x.installation_cents), op_monthly_essencial_cents: n(x.op_monthly_essencial_cents), op_monthly_premium_cents: n(x.op_monthly_premium_cents) })),
+    discounts: disc.data ?? [], discountsEnabled: st.discounts_enabled, discountStacking: st.discount_stacking, maxDiscountBp: st.max_discount_bp,
+    minMarginCents: Number(st.min_margin_cents), maxVehiclesAuto: st.max_vehicles_auto, allowedTerms: st.allowed_terms,
+  };
+  return { cfg, settings: st, costs: c, categories: cats.data ?? [] };
+}

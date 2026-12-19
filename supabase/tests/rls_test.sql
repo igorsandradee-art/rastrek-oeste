@@ -1,0 +1,139 @@
+-- Testes de isolamento multi-tenant, perfis e máquina de estados.
+\set QUIET on
+create schema if not exists test;
+grant usage on schema test to anon, authenticated;
+create or replace function test.expect_error(p_sql text, p_label text) returns void language plpgsql as $$
+begin
+  begin execute p_sql; exception when others then raise notice 'ok  - % (%)', p_label, sqlerrm; return; end;
+  raise exception 'FALHOU - % : comando deveria ter sido bloqueado', p_label;
+end $$;
+create or replace function test.expect_count(p_sql text, p_expected int, p_label text) returns void language plpgsql as $$
+declare n int;
+begin
+  execute 'select count(*) from (' || p_sql || ') s' into n;
+  if n <> p_expected then raise exception 'FALHOU - % : esperado %, obtido %', p_label, p_expected, n; end if;
+  raise notice 'ok  - %', p_label;
+end $$;
+grant execute on all functions in schema test to anon, authenticated;
+
+-- Usuários e tenants
+insert into auth.users(id, email) values
+ ('00000000-0000-0000-0000-0000000000a1','owner.a@test'),('00000000-0000-0000-0000-0000000000a2','com.a@test'),
+ ('00000000-0000-0000-0000-0000000000a3','fin.a@test'),('00000000-0000-0000-0000-0000000000a4','inst.a@test'),
+ ('00000000-0000-0000-0000-0000000000a5','inst2.a@test'),('00000000-0000-0000-0000-0000000000b1','owner.b@test');
+insert into public.tenants(id, slug, name, code_prefix) values ('00000000-0000-0000-0000-00000000000b','tenant-b','Franqueado B','FB');
+insert into public.tenant_settings(tenant_id) values ('00000000-0000-0000-0000-00000000000b');
+insert into public.tenant_costs(tenant_id) values ('00000000-0000-0000-0000-00000000000b');
+select id as ta from public.tenants where slug = 'rastrek-oeste' \gset
+insert into public.tenant_members(tenant_id, user_id, role) values
+ (:'ta','00000000-0000-0000-0000-0000000000a1','owner'),(:'ta','00000000-0000-0000-0000-0000000000a2','commercial'),
+ (:'ta','00000000-0000-0000-0000-0000000000a3','financial'),(:'ta','00000000-0000-0000-0000-0000000000a4','installer'),
+ (:'ta','00000000-0000-0000-0000-0000000000a5','installer'),
+ ('00000000-0000-0000-0000-00000000000b','00000000-0000-0000-0000-0000000000b1','owner');
+
+-- Quote do tenant A (criada pelo backend/service role)
+insert into public.customers(id, tenant_id, person_type, name, document, address_street, address_number, address_district, address_city, address_state)
+values ('00000000-0000-0000-0000-0000000000c1', :'ta', 'pf', 'Cliente Teste', '52998224725', 'Rua A', '10', 'Centro', 'Ibotirama', 'BA');
+insert into public.quotes(id, tenant_id, code, token_hash, link_expires_at, valid_until, customer_type, contact_name, whatsapp, term_months,
+  pricing, selected_tier, adhesion_total_cents, monthly_total_cents, contract_status, customer_id)
+values ('00000000-0000-0000-0000-0000000000d1', :'ta', 'RO-TEST1', 'hash1', now() + interval '90 days', now() + interval '7 days', 'pf',
+  'Cliente Teste', '77999999999', 12, '{}'::jsonb, 'essencial', 12990, 4490, 'accepted', '00000000-0000-0000-0000-0000000000c1');
+insert into public.quote_financials(quote_id, tenant_id, snapshot, margin_ok) values ('00000000-0000-0000-0000-0000000000d1', :'ta', '{"x":1}', true);
+insert into public.vehicles(id, tenant_id, customer_id, quote_id, brand_name, model_name, plate)
+values ('00000000-0000-0000-0000-0000000000e1', :'ta', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000d1', 'Volkswagen', 'Voyage', 'ABC1D23');
+insert into public.payments(id, tenant_id, quote_id, customer_id, kind, amount_cents, status)
+values ('00000000-0000-0000-0000-0000000000f1', :'ta', '00000000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-0000000000c1', 'adhesion', 12990, 'proof_received');
+update public.quotes set payment_status = 'proof_received' where id = '00000000-0000-0000-0000-0000000000d1';
+
+-- ===== ANÔNIMO =====
+set role anon;
+select test.expect_error('select * from public.quotes', 'anon não lê orçamentos');
+select test.expect_error('select * from public.tenant_costs', 'anon não lê custos');
+select test.expect_error('select * from public.price_rules', 'anon não lê tabela de preços diretamente');
+select test.expect_error('select public.rate_limit_hit(''x'',1,1)', 'anon não usa rate_limit');
+reset role;
+
+-- ===== OWNER B (outro tenant) =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select test.expect_count('select * from public.quotes', 0, 'owner B não vê orçamentos do tenant A');
+select test.expect_count('select * from public.customers', 0, 'owner B não vê clientes do tenant A');
+select test.expect_count('select * from public.tenant_costs', 1, 'owner B vê somente os próprios custos');
+select test.expect_count('select * from public.price_rules', 0, 'owner B não vê preços do tenant A');
+select test.expect_count('select * from public.tenant_settings where pix_key is not null or true', 1, 'owner B vê somente a própria configuração');
+select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,null)$$, 'owner B não aprova pagamento do tenant A');
+select test.expect_error($$insert into public.tenant_members(tenant_id,user_id,role) values ((select id from public.tenants where slug='rastrek-oeste'),'00000000-0000-0000-0000-0000000000b1','owner')$$, 'owner B não se adiciona ao tenant A');
+update public.price_rules set monthly_cents = 1 where true;
+reset role;
+select test.expect_count('select * from public.price_rules where monthly_cents = 1', 0, 'update cross-tenant em preços não teve efeito');
+
+-- ===== COMERCIAL A =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a2';
+select test.expect_count('select * from public.quotes', 1, 'comercial vê orçamentos do próprio tenant');
+select test.expect_count('select * from public.tenant_costs', 0, 'comercial não vê custos internos');
+select test.expect_count('select * from public.quote_financials', 0, 'comercial não vê margens');
+select test.expect_count('select * from public.partner_offers', 0, 'comercial não vê preços de parceiros');
+select test.expect_error($$update public.quotes set monthly_total_cents = 100 where code = 'RO-TEST1'$$, 'comercial não altera condições aceitas');
+select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,null)$$, 'comercial não aprova pagamento');
+update public.price_rules set monthly_cents = 2 where true;
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'comercial não aprova contrato');
+reset role;
+select test.expect_count('select * from public.price_rules where monthly_cents = 2', 0, 'comercial não altera preços');
+
+-- ===== FINANCEIRO A =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a3';
+select test.expect_count('select * from public.quote_financials', 1, 'financeiro vê margens');
+select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',false,null)$$, 'aprovação exige confirmação bancária');
+select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','rejected',false,'')$$, 'rejeição exige motivo');
+select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,'Conferido no extrato');
+select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','rejected',false,'x')$$, 'pagamento aprovado é imutável');
+reset role;
+select test.expect_count($$select * from public.installations where quote_id = '00000000-0000-0000-0000-0000000000d1' and status = 'to_schedule'$$, 1, 'aprovação libera instalação');
+select test.expect_count($$select * from public.quotes where id = '00000000-0000-0000-0000-0000000000d1' and payment_status = 'approved' and installation_status = 'to_schedule'$$, 1, 'status do orçamento atualizado');
+
+-- ===== INSTALADOR =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a4';
+select test.expect_count('select * from public.installations', 0, 'instalador não vê instalação não atribuída');
+select test.expect_count('select * from public.customers', 0, 'instalador não vê cadastro de clientes');
+select test.expect_error($$select public.staff_schedule_installation('00000000-0000-0000-0000-0000000000d1', current_date, '09:00', '00000000-0000-0000-0000-0000000000a4', null, null)$$, 'instalador não agenda');
+reset role;
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a2';
+select public.staff_schedule_installation('00000000-0000-0000-0000-0000000000d1', current_date, '09:00', '00000000-0000-0000-0000-0000000000a4', null, 'Levar chicote');
+reset role;
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a5';
+select test.expect_count('select * from public.installations', 0, 'outro instalador não vê a instalação');
+select test.expect_error($$select public.staff_complete_installation('00000000-0000-0000-0000-0000000000d1', '[]', null)$$, 'outro instalador não conclui');
+reset role;
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a4';
+select test.expect_count('select * from public.installations', 1, 'instalador vê a instalação atribuída');
+select test.expect_count('select * from public.vehicles', 1, 'instalador vê veículos da instalação');
+select test.expect_error($$select public.staff_complete_installation('00000000-0000-0000-0000-0000000000d1', '[{"id":"00000000-0000-0000-0000-0000000000e1","imei":""}]', null)$$, 'conclusão exige IMEI');
+select public.staff_complete_installation('00000000-0000-0000-0000-0000000000d1', '[{"id":"00000000-0000-0000-0000-0000000000e1","imei":"864000000000001","iccid":"8955000000000000001"}]', 'ok');
+reset role;
+select test.expect_count($$select * from public.payments where quote_id = '00000000-0000-0000-0000-0000000000d1' and kind = 'monthly' and status = 'awaiting' and amount_cents = 4490$$, 11, 'mensalidades 2..12 geradas');
+select test.expect_count($$select * from public.payments where quote_id = '00000000-0000-0000-0000-0000000000d1' and kind = 'monthly' and status = 'waived' and amount_cents = 0$$, 1, '1ª mensalidade grátis');
+select test.expect_count($$select * from public.quotes where id = '00000000-0000-0000-0000-0000000000d1' and client_status = 'active'$$, 1, 'cliente ativado após instalação');
+
+-- ===== OWNER A =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'modelo com [PENDENTE] não pode ser aprovado');
+select test.expect_error($$select public.staff_delete_lead('00000000-0000-0000-0000-0000000000d1')$$, 'orçamento com pagamento não pode ser excluído');
+update public.tenant_members set role = 'installer' where user_id = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_count('select * from public.audit_log', (select count(*)::int from public.audit_log where tenant_id = (select id from public.tenants where slug='rastrek-oeste')), 'auditoria restrita ao tenant');
+reset role;
+select test.expect_count($$select * from public.tenant_members where user_id = '00000000-0000-0000-0000-0000000000a1' and role = 'owner'$$, 1, 'papel do dono preservado');
+
+-- Rate limit
+select test.expect_count($$select 1 where public.rate_limit_hit('k',2,60) and public.rate_limit_hit('k',2,60) and not public.rate_limit_hit('k',2,60)$$, 1, 'rate limit bloqueia após o limite');
+
+-- ===== Endurecimento =====
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_error($$update public.payments set status = 'approved' where true$$, 'equipe não altera pagamento diretamente');
+select test.expect_error($$update public.tenants set slug = 'outro' where slug = 'rastrek-oeste'$$, 'proprietário não altera identificador do tenant');
+update public.tenants set legal_name = 'Rastrek Oeste LTDA' where slug = 'rastrek-oeste';
+select test.expect_error($$insert into public.visits(tenant_id) values ((select id from public.tenants where slug='rastrek-oeste'))$$, 'equipe não insere visitas');
+insert into public.contract_templates(tenant_id, name, body, status) values ((select id from public.tenants where slug='rastrek-oeste'), 'T2', 'Contrato oficial {{contratante.nome}}', 'approved');
+select test.expect_count($$select * from public.contract_templates where name = 'T2' and status = 'draft'$$, 1, 'modelo inserido sempre como rascunho');
+select public.staff_approve_template((select id from public.contract_templates where name = 'T2'));
+select test.expect_error($$update public.contract_templates set body = 'alterado' where name = 'T2'$$, 'modelo aprovado é imutável');
+reset role;
+select test.expect_count($$select * from public.tenants where legal_name = 'Rastrek Oeste LTDA'$$, 1, 'proprietário edita razão social');
