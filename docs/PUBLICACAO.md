@@ -2,13 +2,6 @@
 
 Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
-## 0. Antes de tudo: backup e ambiente de teste
-
-1. No Supabase atual (versão 2.0), abra **Database → Backups** e baixe o backup mais recente (ou peça para eu gerar o `pg_dump`).
-2. Crie um **projeto Supabase novo só para teste** (gratuito). Faça tudo primeiro nele. Só depois repita no projeto de produção.
-
-> Sistema novo e independente: um projeto Supabase novo, sem relação com o sistema anterior.
-
 ## Atalho automático
 Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente `rastrek-oeste` (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho. Depois faça apenas o passo 1.3 (criar seu usuário).
 
@@ -21,8 +14,7 @@ Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente
 6. Em **Project Settings → API**, anote: *Project URL*, *anon public key* e *service_role key* (secreta).
 
 ## 2. Site (Netlify)
-1. Envie esta pasta para um repositório GitHub (posso fazer isso para você) e, no Netlify, **Add new site → Import from Git**, escolhendo o repositório. As configurações de build já estão em `netlify.toml`.
-   - Para manter o endereço atual: use o **mesmo site** da 2.0 no Netlify (Site configuration → Build & deploy → Link repository).
+1. No Netlify, **Add new site → Import an existing project → GitHub**, autorize e escolha `igorsandradee-art/rastrek-oeste`. As configurações de build já estão em `netlify.toml`.
 2. Em **Site configuration → Environment variables**, crie:
    | Nome | Valor |
    |---|---|
