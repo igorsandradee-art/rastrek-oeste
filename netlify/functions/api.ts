@@ -55,6 +55,9 @@ async function staff(req: Request, tenantId: string, roles: string[]) {
   const u = await db().auth.getUser(auth);
   if (u.error || !u.data.user) throw new HttpError(401, 'Sessão inválida');
   const uid = u.data.user.id;
+  // Painel exclusivo: somente o e-mail do proprietário (ADMIN_EMAIL) tem acesso administrativo.
+  const allowed = (process.env.ADMIN_EMAIL ?? 'rastrekoeste@gmail.com').toLowerCase();
+  if ((u.data.user.email ?? '').toLowerCase() !== allowed) throw new HttpError(403, 'Acesso restrito ao proprietário');
   const [m, pa] = await Promise.all([
     db().from('tenant_members').select('role,active').eq('tenant_id', tenantId).eq('user_id', uid).maybeSingle(),
     db().from('platform_admins').select('user_id').eq('user_id', uid).maybeSingle(),

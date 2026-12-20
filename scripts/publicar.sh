@@ -3,6 +3,8 @@
 # Requer as credenciais salvas como "Network secrets" do ambiente (api.supabase.com e api.netlify.com).
 # Nenhuma chave é impressa: valores trafegam apenas entre as APIs dentro deste script.
 set -euo pipefail
+umask 077
+AUTH_PENDING=
 cd "$(dirname "$0")/.."
 # Nome NOVO e independente: nunca reutiliza projetos/sites anteriores (ex.: "rastrek-oeste").
 NAME="${SITE_NAME:-rastrek-oeste-3}"; REGION="${SB_REGION:-sa-east-1}"
@@ -43,26 +45,32 @@ SITE_ID=$(jq -r .id <<<"$SITE"); ACC=$(jq -r .account_slug <<<"$SITE"); SITE_URL
 
 echo "5/7 Supabase: autenticação (cadastro público desativado, redirect do painel)"
 jq -n --arg s "$SITE_URL" '{disable_signup:true, external_email_enabled:true, mailer_autoconfirm:false, password_min_length:10,
-  site_url:$s, uri_allow_list:($s+"/admin/definir-senha,"+$s+"/admin/**")}' | sb -X PATCH "$SB/projects/$REF/config/auth" -d @- >/dev/null
+  site_url:$s, uri_allow_list:($s+"/admin/definir-senha,"+$s+"/admin/**")}' | sb -X PATCH "$SB/projects/$REF/config/auth" -d @- >/dev/null \
+  || { AUTH_PENDING=1; echo "   AVISO: o token do Supabase não tem a permissão auth_config_write; configure a autenticação depois (veja docs/PUBLICACAO.md)."; }
 
 echo "6/7 Netlify: variáveis de ambiente"
 TMPENV=$(mktemp); chmod 600 "$TMPENV"; trap 'rm -f "$TMPENV"' EXIT
 KEYS=$(sb "$SB/projects/$REF/api-keys?reveal=true")
 ANON=$(jq -r '.[] | select(.name=="anon") | .api_key' <<<"$KEYS"); SERVICE=$(jq -r '.[] | select(.name=="service_role") | .api_key' <<<"$KEYS")
-jq -n --arg url "$URL" --arg anon "$ANON" --arg svc "$SERVICE" --arg salt "$(openssl rand -hex 32)" '[
+jq -n --arg url "$URL" --arg anon "$ANON" --arg svc "$SERVICE" --arg salt "$(openssl rand -hex 32)" --arg owner "$OWNER_EMAIL" '[
   {key:"SUPABASE_URL", value:$url}, {key:"SUPABASE_SERVICE_ROLE_KEY", value:$svc, secret:true}, {key:"RATE_LIMIT_SALT", value:$salt, secret:true},
   {key:"DEFAULT_TENANT_SLUG", value:"rastrek-oeste"}, {key:"VITE_SUPABASE_URL", value:$url}, {key:"VITE_SUPABASE_ANON_KEY", value:$anon},
-  {key:"VITE_TENANT_SLUG", value:"rastrek-oeste"}, {key:"VITE_DEMO_MODE", value:"true"}
+  {key:"VITE_TENANT_SLUG", value:"rastrek-oeste"}, {key:"VITE_DEMO_MODE", value:"true"},
+  {key:"VITE_ADMIN_EMAIL", value:$owner}, {key:"ADMIN_EMAIL", value:$owner}, {key:"BLOCK_CONTRACTING", value:"true"}
 ] | map({key, is_secret:(.secret // false), scopes:(if .secret then ["functions","runtime"] else ["builds","functions","runtime"] end), values:[{value, context:"all"}]})' \
   > "$TMPENV"
-if [ "$(curl -fsS "${H[@]}" "$NF/accounts/$ACC/env?site_id=$SITE_ID" | jq length)" = "0" ]; then
+# Cria apenas as variáveis que ainda não existem (as já existentes são mantidas).
+EXIST=$(curl -fsS "${H[@]}" "$NF/accounts/$ACC/env?site_id=$SITE_ID" | jq -c '[.[].key]')
+jq --argjson e "$EXIST" '[.[] | select(.key as $k | $e | index($k) | not)]' "$TMPENV" > "$TMPENV.new" && mv "$TMPENV.new" "$TMPENV"
+if [ "$(jq length "$TMPENV")" != "0" ]; then
   curl -fsS "${H[@]}" -X POST "$NF/accounts/$ACC/env?site_id=$SITE_ID" -d @"$TMPENV" >/dev/null
-else echo "   (variáveis já existiam; mantidas)"; fi
+fi
 rm -f "$TMPENV"
 unset SERVICE KEYS
 
 echo "7/7 Build e deploy"
-VITE_SUPABASE_URL="$URL" VITE_SUPABASE_ANON_KEY="$ANON" VITE_TENANT_SLUG=rastrek-oeste VITE_DEMO_MODE=true npm run build >/dev/null
-NETLIFY_AUTH_TOKEN="${NETLIFY_AUTH_TOKEN:-placeholder}" NETLIFY_SITE_ID="$SITE_ID" npx -y netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions >/dev/null
+VITE_SUPABASE_URL="$URL" VITE_SUPABASE_ANON_KEY="$ANON" VITE_TENANT_SLUG=rastrek-oeste VITE_DEMO_MODE=true VITE_ADMIN_EMAIL="$OWNER_EMAIL" npm run build >/dev/null
+NODE_USE_ENV_PROXY=1 NETLIFY_AUTH_TOKEN="${NETLIFY_AUTH_TOKEN:-placeholder}" NETLIFY_SITE_ID="$SITE_ID" npx -y netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions >/dev/null
+[ -n "${AUTH_PENDING:-}" ] && echo "PENDENTE: configuração de autenticação do Supabase (permissão auth_config_write)."
 echo "Proprietário automático: somente $OWNER_EMAIL (após confirmar o e-mail)."
 echo "Publicado: $SITE_URL  (painel: $SITE_URL/admin)  Supabase: https://supabase.com/dashboard/project/$REF"

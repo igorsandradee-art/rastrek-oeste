@@ -30,6 +30,10 @@ const UsersPage = P(() => import('./pages/Users'));
 const SettingsPage = P(() => import('./pages/Settings'));
 const Platform = P(() => import('./pages/Platform'));
 
+/** Painel exclusivo do proprietário. */
+export const ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || 'rastrekoeste@gmail.com').toLowerCase();
+const isAdminEmail = (e?: string | null) => (e ?? '').trim().toLowerCase() === ADMIN_EMAIL;
+
 type NavItem = { to: string; label: string; icon: any; roles: Role[] };
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: 'Comercial', items: [
@@ -66,9 +70,11 @@ function Login() {
   const [mode, setMode] = useState<'login' | 'reset'>('login');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true);
+    if (!isAdminEmail(email)) { toast('error', 'Acesso restrito ao e-mail do proprietário.'); setBusy(false); return; }
     if (mode === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password: pw });
-      if (error) toast('error', 'E-mail ou senha inválidos.');
+      const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: pw });
+      if (error) toast('error', /confirm/i.test(error.message) ? 'E-mail ainda não confirmado. Use o link recebido por e-mail.' : 'E-mail ou senha inválidos.');
+      else if (!isAdminEmail(data.user?.email)) { await supabase.auth.signOut(); toast('error', 'Acesso restrito ao e-mail do proprietário.'); }
     } else {
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/admin/definir-senha` });
       toast(error ? 'error' : 'success', error ? error.message : 'Se o e-mail estiver cadastrado, você receberá o link de redefinição.');
@@ -79,7 +85,7 @@ function Login() {
     <div className="flex min-h-screen items-center justify-center bg-ink-950 p-4">
       <motion.form onSubmit={submit} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-ink-900 p-8">
         <Logo />
-        <div><h1 className="text-xl font-bold">Área administrativa</h1><p className="text-sm text-ink-300">{mode === 'login' ? 'Entre com seu e-mail e senha.' : 'Informe seu e-mail para redefinir a senha.'}</p></div>
+        <div><h1 className="text-xl font-bold">Área administrativa</h1><p className="text-xs text-ink-400">Acesso exclusivo do proprietário.</p><p className="text-sm text-ink-300">{mode === 'login' ? 'Entre com seu e-mail e senha.' : 'Informe seu e-mail para redefinir a senha.'}</p></div>
         {!supabaseConfigured && <Notice tone="error">Supabase não configurado (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).</Notice>}
         <Field label="E-mail"><Input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         {mode === 'login' && <Field label="Senha"><Input type="password" autoComplete="current-password" required value={pw} onChange={(e) => setPw(e.target.value)} /></Field>}
@@ -261,12 +267,24 @@ function Shell() {
   );
 }
 
+function Denied({ email }: { email?: string | null }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center p-6">
+      <div className="max-w-md space-y-4 text-center">
+        <Notice tone="error" title="Acesso restrito">O painel é exclusivo do proprietário. A conta {email} não tem acesso.</Notice>
+        <Button onClick={() => supabase.auth.signOut()} icon={<LogOut className="size-4" />}>Sair</Button>
+      </div>
+    </div>
+  );
+}
+
 function Gate() {
   const { ready, session } = useAdmin();
   const loc = useLocation();
   if (loc.pathname.startsWith('/admin/definir-senha')) return <SetPassword />;
   if (!ready) return <div className="flex min-h-screen items-center justify-center"><Spinner className="size-7" /></div>;
   if (!session) return <Login />;
+  if (!isAdminEmail(session.user.email)) return <Denied email={session.user.email} />;
   return <Shell />;
 }
 

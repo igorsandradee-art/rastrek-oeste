@@ -6,6 +6,8 @@ import { __setDb } from '../netlify/functions/_lib/core';
 import handler from '../netlify/functions/api';
 
 const URL_DB = process.env.E2E_DATABASE_URL;
+// A jornada completa exige contratação liberada; o bloqueio padrão (demonstração) é testado à parte.
+process.env.BLOCK_CONTRACTING = 'false';
 const d = URL_DB ? describe : describe.skip;
 const OWNER = '00000000-0000-0000-0000-00000000aa01';
 const FIN = '00000000-0000-0000-0000-00000000aa03';
@@ -99,6 +101,17 @@ d('jornada completa do cliente', () => {
   it('link inválido não é enumerável', async () => {
     expect((await call('proposal/abc')).status).toBe(404);
     expect((await call(`proposal/${'A'.repeat(43)}`)).status).toBe(404);
+  });
+
+  it('modo demonstração bloqueia contratação e pagamento no servidor', async () => {
+    delete process.env.BLOCK_CONTRACTING;
+    try {
+      for (const action of ['request_contract', 'accept_contract', 'proof_upload_url', 'proof_confirm']) {
+        const r = await call(`proposal/${token}`, { body: { action, tier: 'premium' } });
+        expect(r.status).toBe(403);
+      }
+      expect((await call(`proposal/${token}`)).json.quote.stage).toBe('proposal');
+    } finally { process.env.BLOCK_CONTRACTING = 'false'; }
   });
 
   it('desconto XGS exige validação manual do vínculo', async () => {

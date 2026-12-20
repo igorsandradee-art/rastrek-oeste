@@ -3,12 +3,27 @@
 Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
 ## Atalho automático
-Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente `rastrek-oeste` (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho em infraestrutura **nova** (projeto Supabase e site Netlify chamados `rastrek-oeste-3`; projetos/sites anteriores não são reutilizados nem alterados). Depois resta apenas o passo 1.3 (acesso do proprietário).
+Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho em infraestrutura **nova** (projeto Supabase e site Netlify chamados `rastrek-oeste-3`; projetos/sites anteriores não são reutilizados nem alterados).
+
+**Permissões necessárias no token do Supabase** (token com permissões específicas): leitura de organizações e projetos, execução de SQL (`database_write`), **`api_gateway_keys_read`** (ler as chaves *anon* e *service_role* do projeto para configurar o Netlify) e **`auth_config_read` / `auth_config_write`** (desativar cadastro público e cadastrar o endereço do painel). Um *Personal access token* comum (Account → Access Tokens) já tem todas.
+
+### Painel exclusivo do proprietário
+- Somente `rastrekoeste@gmail.com` entra no `/admin` (verificado no navegador **e** na API do servidor — variável `ADMIN_EMAIL`).
+- Tela de login com **Esqueci minha senha** e botão **Sair** (topo da tela e menu lateral).
+- Contratação e pagamentos ficam **bloqueados no servidor** (`BLOCK_CONTRACTING=true`, padrão) e o site mostra o selo de demonstração (`VITE_DEMO_MODE=true`).
+
+### Cadastrar a senha do proprietário (recomendado)
+O e-mail padrão do Supabase gratuito **só entrega mensagens para membros da equipe da organização no Supabase**. Por isso, a forma garantida é:
+1. Supabase → projeto `rastrek-oeste-3` → **Authentication → Users → Add user → Create new user**.
+2. E-mail `rastrekoeste@gmail.com`, digite a sua senha (mínimo 10 caracteres) e marque **Auto Confirm User** → **Create user**.
+3. Abra `https://SEU-SITE/admin` e entre com esse e-mail e senha. O acesso de proprietário é liberado automaticamente.
+
+Para o **Esqueci minha senha** funcionar depois, adicione `rastrekoeste@gmail.com` como membro da organização no Supabase (**Organization → Team → Invite**, gratuito) ou configure um SMTP próprio em **Authentication → Emails → SMTP Settings**.
 
 ## 1. Banco de dados (Supabase)
 1. Acesse supabase.com → seu projeto → **SQL Editor → New query**.
 2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O arquivo 20261220…0100 preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho; o 0200 prepara o acesso automático do proprietário (somente `rastrekoeste@gmail.com`).
-3. Acesso do proprietário — **somente o e-mail `rastrekoeste@gmail.com` vira proprietário e superadmin automaticamente**, e só depois de o e-mail estar confirmado. Qualquer outro usuário criado no Supabase fica sem acesso até ser convidado no painel (**Usuários**). Duas formas:
+3. Acesso do proprietário (se não usou o passo acima) — **somente o e-mail `rastrekoeste@gmail.com` vira proprietário e superadmin automaticamente**, e só depois de o e-mail estar confirmado. Qualquer outro usuário criado no Supabase fica sem acesso até ser convidado no painel (**Usuários**). Duas formas:
    - **Convite (recomendado):** em **Authentication → Users → Add user → Send invitation**, informe `rastrekoeste@gmail.com`. Abra o e-mail “You have been invited”, clique no link: ele abre `https://SEU-SITE/admin/definir-senha`, onde você cria a senha (mínimo 10 caracteres). Pronto: o acesso de proprietário é liberado.
    - **Sem e-mail:** se o convite não chegar (o SMTP padrão do plano gratuito tem limite baixo de envios por hora e pode cair no spam), use **Add user → Create new user**, informe `rastrekoeste@gmail.com`, digite você mesmo uma senha forte e marque **Auto Confirm User**.
    Para trocar a senha depois, use **Esqueci minha senha** na tela de login do `/admin`.

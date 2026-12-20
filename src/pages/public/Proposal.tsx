@@ -8,6 +8,7 @@ import { Logo, BenefitIcon } from '@/components/brand';
 import { Button, Card, Badge, Notice, Spinner, Skeleton, Segmented, Checkbox, useToast, cx } from '@/components/ui';
 import { VehicleStage, FleetComposition } from '@/components/vehicle/VehicleStage';
 import { fmtBRL } from '@/shared/money';
+const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 import type { Proposal } from '@/lib/types';
 import type { PublicTier } from '@/shared/pricing';
 import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, verifyKey } from './proposal/Steps';
@@ -93,7 +94,7 @@ export default function ProposalPage() {
   const q = p.quote; const pr = p.pricing; const stage = q.stage;
   const corp = q.customer_type !== 'pf';
   const totalVehicles = items.reduce((s, i) => s + i.quantity, 0);
-  const canContract = stage === 'proposal' && !q.has_custom_items;
+  const canContract = !DEMO && stage === 'proposal' && !q.has_custom_items;
   const premiumAvail = pr.tiers.premium.available;
   const benefitsFor = (t: 'essencial' | 'premium') => p.benefits.filter((b) => b.scope === t);
   const msg = `Olá! Tenho a proposta ${q.code} da Rastrek Oeste e gostaria de falar com a equipe.`;
@@ -214,6 +215,7 @@ export default function ProposalPage() {
                   onContract={() => act('request_contract', { tier: 'premium' })} benefits={benefitsFor('premium')} />
               )}
             </div>
+            {DEMO && <div className="mt-5"><Notice tone="warn" title="Versão de demonstração">A contratação e os pagamentos online estão bloqueados. Fale com a equipe pelo WhatsApp para contratar.</Notice></div>}
             {p.benefits.some((b) => b.scope === 'campaign' || b.scope === 'general') && (
               <div className="mt-6 grid gap-3 sm:grid-cols-3">
                 {p.benefits.filter((b) => b.scope === 'campaign' || b.scope === 'general').map((b) => (

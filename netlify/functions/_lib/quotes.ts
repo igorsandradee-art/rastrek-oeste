@@ -350,6 +350,10 @@ function sniffMime(buf: Buffer): string | null {
   return null;
 }
 
+const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm']);
+/** Bloqueado salvo se BLOCK_CONTRACTING=false for definido explicitamente. */
+export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true') !== 'false';
+
 export async function proposalAction(token: string, body: any, meta: { ip_hash: string; user_agent: string }) {
   const sb = db();
   const q = await loadByToken(token);
@@ -358,6 +362,8 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
   const stage = stageOf(q);
   const tenantId = q.tenant_id;
   await rateLimit(`act:${meta.ip_hash}`, 60, 600);
+  // Modo demonstração: contratação e pagamentos bloqueados no servidor (não depende do navegador).
+  if (contractingBlocked() && BLOCKED_ACTIONS.has(action)) throw new HttpError(403, 'Contratação e pagamentos estão bloqueados nesta versão de demonstração.');
 
   switch (action) {
     case 'verify': {

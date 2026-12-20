@@ -5,7 +5,7 @@
 | Item | Por quê | Quem resolve |
 |---|---|---|
 | **Revisão do contrato** ([CONTRATO_REVISAO.md](CONTRATO_REVISAO.md)) | O aceite eletrônico continua bloqueado até o proprietário aprovar o modelo revisado (cláusulas de multa, inadimplência, foro e arrependimento exigem revisão jurídica). | Proprietário + jurídico |
-| **Publicação** | Para publicar, salve os tokens do Supabase e do Netlify como *Network secrets* do ambiente `rastrek-oeste` e rode `scripts/publicar.sh`, ou siga [PUBLICACAO.md](PUBLICACAO.md). | Proprietário |
+| **Publicação** | Banco do projeto `rastrek-oeste-3` já migrado. Falta o token do Supabase ter as permissões `api_gateway_keys_read`, `auth_config_read` e `auth_config_write` (ou ser um *Personal access token* comum); depois basta rodar `scripts/publicar.sh` de novo. Veja [PUBLICACAO.md](PUBLICACAO.md). | Proprietário |
 
 ## Não impeditivas (o sistema funciona com o padrão atual)
 
