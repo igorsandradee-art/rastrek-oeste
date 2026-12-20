@@ -1,4 +1,4 @@
-// Silhuetas vetoriais genéricas (ilustrativas) por tipo de veículo — leves, sem APIs externas.
+// Ilustrações vetoriais ORIGINAIS por categoria (sem marcas/logos de fabricantes) — sempre identificadas como ilustrativas.
 import { useState, useId } from 'react';
 import { cx } from '../ui';
 
@@ -15,35 +15,57 @@ const Wheel = ({ cx: x, cy, r }: { cx: number; cy: number; r: number }) => (
 function Body({ kind, id }: { kind: Kind; id: string }) {
   const paint = `url(#paint-${id})`, glass = `url(#glass-${id})`;
   switch (kind) {
-    case 'moto':
+    case 'moto': // street 160 cc (estilo urbano) — ilustração original
       return (
         <g>
-          <path d="M70 62 L98 40 L128 40 L140 52 L160 50 L176 60 L150 64 L120 66 L100 70 Z" fill={paint} />
-          <path d="M96 40 L104 30 L120 30 L126 40 Z" fill="#1d1e22" />
-          <path d="M150 50 L162 34 L172 34" stroke="#9a9ea8" strokeWidth={3} fill="none" strokeLinecap="round" />
-          <path d="M60 78 L92 56 M178 78 L160 52" stroke="#6b6f78" strokeWidth={4} strokeLinecap="round" />
-          <rect x="166" y="54" width="10" height="5" rx="2" fill="#fdb813" />
-          <Wheel cx={60} cy={78} r={18} /><Wheel cx={180} cy={78} r={18} />
+          <path d="M40 46 H72" stroke="#6b6f78" strokeWidth={3} strokeLinecap="round" />
+          <path d="M58 76 L112 70" stroke="#3a3d44" strokeWidth={6} strokeLinecap="round" />
+          <path d="M80 54 L68 74" stroke="#fdb813" strokeWidth={4} strokeLinecap="round" />
+          <rect x="34" y="64" width="78" height="7" rx="3.5" fill="#a7abb3" />
+          <rect x="98" y="56" width="42" height="20" rx="4" fill="#2a2c31" stroke="#4a4d55" />
+          <path d="M104 60 V72 M110 60 V72 M116 60 V72 M122 60 V72" stroke="#4a4d55" strokeWidth={1.4} />
+          <path d="M56 52 L110 54 L102 64 L70 61 Z" fill={paint} />
+          <path d="M60 45 L116 43 L119 52 L66 54 Q57 52 60 45 Z" fill="#141518" />
+          <path d="M112 45 Q128 33 156 37 L160 52 L117 54 Z" fill={paint} />
+          <path d="M120 44 Q134 38 152 40" stroke="#fdb813" strokeWidth={1.6} fill="none" />
+          <rect x="42" y="47" width="12" height="5" rx="2" fill="#b91c1c" />
+          <path d="M182 76 L165 32" stroke="#a7abb3" strokeWidth={5} strokeLinecap="round" />
+          <path d="M156 30 L178 25" stroke="#1d1e22" strokeWidth={4} strokeLinecap="round" />
+          <path d="M166 62 Q182 52 198 62" stroke="#34363c" strokeWidth={5} fill="none" strokeLinecap="round" />
+          <circle cx="176" cy="41" r="8" fill="#1d1e22" /><circle cx="178" cy="41" r="5" fill="#fdb813" />
+          <Wheel cx={58} cy={76} r={18} /><Wheel cx={182} cy={76} r={18} />
         </g>
       );
-    case 'suv':
+    case 'suv': // picape cabine dupla (estilo média) — ilustração original
       return (
         <g>
-          <path d="M14 76 L14 52 Q16 44 30 42 L62 40 L84 22 Q90 18 100 18 L168 18 Q178 18 182 26 L190 40 L222 46 Q232 48 232 60 L232 76 Z" fill={paint} />
-          <path d="M70 40 L88 24 L122 24 L122 40 Z M128 24 L164 24 Q172 24 176 30 L182 40 L128 40 Z" fill={glass} />
-          <rect x="222" y="50" width="10" height="6" rx="2" fill="#fdb813" /><rect x="14" y="50" width="6" height="6" rx="2" fill="#b91c1c" />
-          <Wheel cx={60} cy={78} r={17} /><Wheel cx={190} cy={78} r={17} />
+          <path d="M10 78 L10 52 L86 49 L95 26 Q97 22 104 22 L158 22 Q166 22 170 28 L184 44 L224 49 Q234 51 235 62 L235 78 Z" fill={paint} />
+          <path d="M102 44 L107 28 L135 28 L135 44 Z M140 28 L157 28 Q162 28 165 32 L175 44 L140 44 Z" fill={glass} />
+          <path d="M88 50 V74 M137 28 V74" stroke="#1c1d21" strokeWidth={1.4} />
+          <path d="M10 56 H86" stroke="#6b6f78" strokeWidth={1.2} />
+          <path d="M14 62 H232" stroke="#fdb813" strokeOpacity={0.5} strokeWidth={1.2} />
+          <rect x="124" y="48" width="8" height="2.5" rx="1" fill="#9a9ea8" /><rect x="168" y="48" width="8" height="2.5" rx="1" fill="#9a9ea8" />
+          <path d="M176 44 L182 40 L184 46 Z" fill="#1c1d21" />
+          <path d="M222 52 L234 55 L234 60 L224 59 Z" fill="#fdb813" /><rect x="10" y="52" width="6" height="8" rx="1.5" fill="#b91c1c" />
+          <path d="M34 78 A22 22 0 0 1 78 78 M172 78 A22 22 0 0 1 216 78" fill="#141518" />
+          <Wheel cx={56} cy={79} r={18} /><Wheel cx={194} cy={79} r={18} />
         </g>
       );
-    case 'truck':
+    case 'truck': // cavalo mecânico cabine avançada (estilo pesado) — ilustração original
       return (
         <g>
-          <rect x="8" y="14" width="150" height="58" rx="4" fill="#2a2c31" stroke="#4a4d55" />
-          <path d="M8 66 H158" stroke="#fdb813" strokeWidth={2} />
-          <path d="M162 72 L162 22 Q162 16 170 16 L204 16 Q214 16 218 26 L230 48 L232 72 Z" fill={paint} />
-          <path d="M176 22 L204 22 Q210 22 213 28 L222 46 L176 46 Z" fill={glass} />
-          <rect x="224" y="56" width="8" height="6" rx="2" fill="#fdb813" />
-          <Wheel cx={40} cy={80} r={14} /><Wheel cx={72} cy={80} r={14} /><Wheel cx={200} cy={80} r={14} />
+          <rect x="28" y="66" width="206" height="8" rx="2" fill="#1d1e22" />
+          <rect x="62" y="58" width="46" height="7" rx="2" fill="#5a5e66" />
+          <path d="M140 72 L140 16 Q140 9 148 9 L216 9 Q226 9 228 18 L232 40 L235 72 Z" fill={paint} />
+          <path d="M146 9 L160 2 L212 2 L218 9 Z" fill="#2a2c31" />
+          <path d="M196 17 L222 17 Q225 17 226 21 L229 38 L196 38 Z" fill={glass} />
+          <path d="M192 14 V70" stroke="#1c1d21" strokeWidth={1.4} />
+          <path d="M140 46 H234" stroke="#fdb813" strokeWidth={2} />
+          <rect x="198" y="44" width="10" height="2.5" rx="1" fill="#9a9ea8" />
+          <path d="M230 22 L238 20 L238 34 L232 34" stroke="#1d1e22" strokeWidth={2.5} fill="none" />
+          <rect x="152" y="62" width="30" height="10" rx="3" fill="#a7abb3" />
+          <rect x="226" y="62" width="9" height="6" rx="2" fill="#fdb813" />
+          <Wheel cx={68} cy={80} r={15} /><Wheel cx={102} cy={80} r={15} /><Wheel cx={206} cy={80} r={15} />
         </g>
       );
     case 'tractor':
@@ -71,14 +93,18 @@ function Body({ kind, id }: { kind: Kind; id: string }) {
           <circle cx="120" cy="56" r="12" fill="#0b0b0c" stroke="#fdb813" strokeWidth={3} />
         </g>
       );
-    default: // car / sedan
+    default: // sedã compacto 3 volumes (estilo popular) — ilustração original
       return (
         <g>
-          <path d="M12 74 L12 60 Q14 52 28 50 L66 46 Q84 28 104 26 L150 26 Q164 27 178 42 L216 48 Q230 51 232 62 L232 74 Z" fill={paint} />
-          <path d="M76 46 Q90 32 106 31 L128 31 L128 46 Z M134 31 L150 31 Q160 32 170 44 L170 46 L134 46 Z" fill={glass} />
-          <path d="M20 60 H226" stroke="#fdb813" strokeOpacity={0.55} strokeWidth={1.2} />
-          <rect x="222" y="54" width="10" height="5" rx="2" fill="#fdb813" /><rect x="12" y="54" width="6" height="5" rx="2" fill="#b91c1c" />
-          <Wheel cx={60} cy={76} r={16} /><Wheel cx={188} cy={76} r={16} />
+          <path d="M13 78 L11 64 Q12 56 18 54 L54 50 L80 32 Q84 30 92 30 L148 30 Q156 30 162 35 L184 48 L220 53 Q231 55 233 64 L232 78 Z" fill={paint} />
+          <path d="M84 48 L97 35 L130 34 L130 48 Z M135 34 L148 34 Q154 34 158 38 L170 48 L135 48 Z" fill={glass} />
+          <path d="M132 34 V76 M86 49 L84 74" stroke="#1c1d21" strokeWidth={1.4} />
+          <path d="M16 62 H230" stroke="#fdb813" strokeOpacity={0.55} strokeWidth={1.2} />
+          <rect x="116" y="53" width="8" height="2.5" rx="1" fill="#9a9ea8" /><rect x="160" y="53" width="8" height="2.5" rx="1" fill="#9a9ea8" />
+          <path d="M172 48 L178 44 L180 50 Z" fill="#1c1d21" />
+          <path d="M218 56 L232 59 L232 63 L220 62 Z" fill="#fdb813" /><path d="M11 58 L22 57 L22 63 L11 64 Z" fill="#b91c1c" />
+          <path d="M42 78 A20 20 0 0 1 82 78 M166 78 A20 20 0 0 1 206 78" fill="#141518" />
+          <Wheel cx={62} cy={80} r={15.5} /><Wheel cx={186} cy={80} r={15.5} />
         </g>
       );
   }

@@ -16,8 +16,8 @@ export default function Partners() {
       <Notice className="mb-6" tone="info">Os preços dos parceiros são de uso interno e nunca aparecem no simulador público (apenas o nome/velocidade do plano). Descontos são aplicados somente no rastreamento.</Notice>
       {tab === 'partners' ? (
         <CrudPage table="partners" title="Parceiros" order="name" defaults={{ active: true, validation_required: true }}
-          fields={[{ key: 'name', label: 'Nome', type: 'text', required: true }, { key: 'slug', label: 'Identificador', type: 'text', required: true, hint: 'xgs, marte…' },
-            { key: 'channel', label: 'Canal de preço', type: 'select', options: [{ value: 'xgs', label: 'XGS' }, { value: 'marte', label: 'Marte' }] },
+          fields={[{ key: 'name', label: 'Nome', type: 'text', required: true }, { key: 'slug', label: 'Identificador', type: 'text', required: true, hint: 'ex.: xgs' },
+            { key: 'channel', label: 'Canal de preço', type: 'select', options: [{ value: 'xgs', label: 'XGS' }] },
             { key: 'website', label: 'Site', type: 'text' }, { key: 'description', label: 'Descrição pública', type: 'textarea' },
             { key: 'validation_required', label: 'Exige validação manual', type: 'bool' }, { key: 'active', label: 'Ativo', type: 'bool' }, { key: 'logo_url', label: 'Logo oficial', type: 'image', bucket: 'branding' }]}
           cols={[{ key: 'name', label: 'Parceiro' }, { key: 'website', label: 'Site' }, { key: 'active', label: 'Status', value: (r: any) => (r.active ? 'Ativo' : 'Inativo') }]} />

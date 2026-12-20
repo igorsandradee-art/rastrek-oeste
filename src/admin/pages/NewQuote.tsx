@@ -60,8 +60,8 @@ export default function NewQuote() {
           <Field label="Cidade"><Input value={f.city} onChange={set('city')} /></Field>
           <Field label="E-mail"><Input value={f.email} onChange={set('email')} /></Field>
           <Field label="CPF/CNPJ"><Input value={maskDoc(f.document)} onChange={(e) => setF({ ...f, document: onlyDigits(e.target.value) })} /></Field>
-          <Field label="Parceria"><Select value={f.partner_link} onChange={set('partner_link')}><option value="none">Nenhuma</option><option value="xgs">XGS</option><option value="marte">Marte Track</option><option value="combo">XGS + Marte</option></Select></Field>
-          {(f.partner_link === 'xgs' || f.partner_link === 'combo') && <Field label="Plano XGS"><Select value={f.partner_offer_id} onChange={set('partner_offer_id')}><option value="">—</option>{xgs?.offers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select></Field>}
+          <Field label="Parceria"><Select value={f.partner_link} onChange={set('partner_link')}><option value="none">Nenhuma</option><option value="xgs">XGS</option></Select></Field>
+          {f.partner_link === 'xgs' && <Field label="Plano XGS"><Select value={f.partner_offer_id} onChange={set('partner_offer_id')}><option value="">—</option>{xgs?.offers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select></Field>}
           <Field label="Prazo"><Select value={f.term} onChange={(e) => setF({ ...f, term: Number(e.target.value) })}>{cfg.rules.allowed_terms.map((t) => <option key={t} value={t}>{t} meses</option>)}</Select></Field>
         </div>
       </Card>

@@ -67,7 +67,7 @@ function Growth() {
         <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
           {num('base', 'Base de clientes')}{num('conv', 'Conversão', '%')}{num('perClient', 'Veículos por cliente')}
           <Field label="Prazo"><Select value={p.term} onChange={(e) => setP({ ...p, term: Number(e.target.value) })}>{(d?.cfg.allowedTerms ?? [12, 24]).map((t) => <option key={t} value={t}>{t} meses</option>)}</Select></Field>
-          <Field label="Modalidade"><Select value={p.channel} onChange={(e) => setP({ ...p, channel: e.target.value as Channel })}><option value="xgs">XGS</option><option value="conventional">Convencional</option><option value="combo">Combo</option><option value="marte">Marte</option></Select></Field>
+          <Field label="Modalidade"><Select value={p.channel} onChange={(e) => setP({ ...p, channel: e.target.value as Channel })}><option value="xgs">XGS</option><option value="conventional">Convencional</option></Select></Field>
           {num('premium', 'Adesão ao Premium', '%')}
           {num('moto', 'Mix motos', '%')}{num('carro', 'Mix carros', '%')}{num('suv', 'Mix SUV/caminhonete', '%')}{num('cam', 'Mix caminhões', '%')}
         </div>

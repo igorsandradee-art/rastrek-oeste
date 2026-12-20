@@ -38,7 +38,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: 'orcamentos', label: 'Orçamentos', icon: FileText, roles: ['owner', 'commercial', 'financial'] },
     { to: 'clientes', label: 'Clientes', icon: Users, roles: ['owner', 'commercial', 'financial'] },
     { to: 'veiculos', label: 'Veículos', icon: Car, roles: ['owner', 'commercial', 'financial', 'installer'] },
-    { to: 'validacoes', label: 'Validações XGS/Marte', icon: BadgeCheck, roles: ['owner', 'commercial'] },
+    { to: 'validacoes', label: 'Validações XGS', icon: BadgeCheck, roles: ['owner', 'commercial'] },
   ] },
   { group: 'Operação', items: [
     { to: 'contratos', label: 'Contratos', icon: FileSignature, roles: ['owner', 'commercial', 'financial'] },

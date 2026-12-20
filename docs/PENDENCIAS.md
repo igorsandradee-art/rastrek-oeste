@@ -1,16 +1,15 @@
-# Pendências reais (dependem do proprietário)
+# Pendências
 
-| Item | Impacto até ser resolvido |
-|---|---|
-| **Contrato oficial** | Aceite eletrônico bloqueado. O modelo inicial é só estrutural e contém `[PENDENTE…]`, que impede a aprovação. |
-| **Chave PIX comercial, beneficiário e cidade** | Cliente vê aviso de que os dados de pagamento serão enviados pelo WhatsApp. |
-| **WhatsApp e e-mail comerciais; razão social e CNPJ** | Botões de WhatsApp ficam ocultos; contrato sai sem os dados da contratada. |
-| **Logo “RastreK” completo em vetor com textos convertidos em curvas** (PDF/SVG/PNG) | O arquivo .cdr usa a fonte Serpentine Bold Oblique, ausente aqui. Usei o emblema oficial (vetor extraído) + “Rastrek Oeste” em tipografia do sistema. |
-| **Logos oficiais XGS Telecom e Marte Track** | Exibido o nome em texto. Envie pelo painel em Parceiros. |
-| **Imagens dos veículos** (laterais, fundo transparente, com direito de uso) | São usadas silhuetas identificadas como “imagem ilustrativa”. |
-| **Custos a confirmar**: frete, bloqueador, aluguel, impostos, comissões | Considerados R$ 0 / 0%. Ajuste em Preços e custos; a matriz de margem recalcula. |
-| **Recursos técnicos** (histórico de rotas, cerca virtual, alertas) e bloqueador | Não divulgados. Ative em Benefícios quando confirmados. |
-| **Desconto Marte Track** e **descontos progressivos** | Marte usa preço convencional; descontos por quantidade estão cadastrados e **desativados**. |
-| **Comissões de divulgadores** | Links criados sem percentual. |
-| **ZIP da versão 2.0** | Necessário para mapear tabelas/usuários existentes antes de rodar em produção. |
-| **Direito de uso da marca para outros franqueados** | Multi-tenant pronto, comercialização condicionada à franquia. |
+## Impeditivas (bloqueiam a publicação ou a contratação)
+
+| Item | Por quê | Quem resolve |
+|---|---|---|
+| **Revisão do contrato** ([CONTRATO_REVISAO.md](CONTRATO_REVISAO.md)) | O aceite eletrônico continua bloqueado até o proprietário aprovar o modelo revisado (cláusulas de multa, inadimplência, foro e arrependimento exigem revisão jurídica). | Proprietário + jurídico |
+| **Arquivos da versão 2.0 e acesso ao Supabase/Netlify atuais** | Para migrar sem perder usuários, dados e endereço é preciso conferir o esquema atual (tabelas com o mesmo nome, como `quotes` e `customers`, podem existir). Sem isso a migração não pode rodar em produção com segurança. | Proprietário: enviar o ZIP da 2.0 e um backup ou export do esquema do Supabase (Database → Backups) |
+
+## Não impeditivas (o sistema funciona com o padrão atual)
+
+- **Logo da Rastrek com textos em curvas** (PDF/SVG/PNG): o site usa o emblema oficial e escreve "Rastrek Oeste" em tipografia própria.
+- **Fotos licenciadas dos veículos**: o site usa ilustrações originais por categoria, no estilo sedã compacto, moto street 160, picape cabine dupla e caminhão cabine avançada. Não aparecem marcas nem logos, e todas estão identificadas como ilustrativas. Fotos autorizadas podem ser enviadas por categoria em Catálogo.
+- **Descontos por quantidade**: cadastrados e desativados até aprovação.
+- **Comissões de divulgadores**: retiradas do cálculo (0%).

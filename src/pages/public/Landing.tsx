@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowRight, MapPin, Smartphone, ShieldCheck, ChevronDown, Building2, Truck, FileText, Wifi, Camera, Sparkles, CalendarCheck, QrCode, ClipboardCheck } from 'lucide-react';
+import { ArrowRight, MapPin, Smartphone, ShieldCheck, ChevronDown, Building2, Truck, FileText, Wifi, Sparkles, PlayCircle, CalendarCheck, QrCode, ClipboardCheck } from 'lucide-react';
 import { useConfig, waLink } from '@/lib/config';
 import { PublicHeader, PublicFooter, WhatsAppFab, BenefitIcon, PartnerMark } from '@/components/brand';
 import { Silhouette } from '@/components/vehicle/VehicleArt';
-import { Badge, Skeleton, cx } from '@/components/ui';
+import { Badge, Button, Skeleton, cx } from '@/components/ui';
 import { fmtBRL } from '@/shared/money';
 import type { PublicConfig } from '@/lib/types';
+
+const Presentation = lazy(() => import('./Presentation').then((m) => ({ default: m.Presentation })));
 
 const fade = { initial: { opacity: 0, y: 24 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true, margin: '-60px' }, transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1] } } as const;
 
@@ -132,7 +134,7 @@ export default function Landing() {
   const campaignBenefits = cfg?.benefits.filter((b) => b.scope === 'campaign') ?? [];
   const general = cfg?.benefits.filter((b) => b.scope === 'general') ?? [];
   const xgs = cfg?.partners.find((p) => p.slug === 'xgs');
-  const marte = cfg?.partners.find((p) => p.slug === 'marte');
+  const [intro, setIntro] = useState(false);
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-ink-950">
@@ -154,10 +156,13 @@ export default function Landing() {
             <motion.p initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2, duration: 0.7 }} className="mt-6 max-w-lg text-lg text-ink-300">
               Rastreamento veicular em tempo real para motos, carros, caminhonetes, caminhões e frotas{cfg?.company.city ? ` em ${cfg.company.city} e região` : ''}. Acompanhe tudo pelo celular.
             </motion.p>
-            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }} className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap [&>*]:whitespace-nowrap">
               <Link to="/simular" className="focus-ring group inline-flex h-14 items-center justify-center gap-2 rounded-2xl bg-gold-500 px-7 text-base font-semibold text-black shadow-[0_10px_40px_-10px_rgba(253,184,19,0.7)] transition hover:bg-gold-400 active:scale-95">
                 Simular meu orçamento <ArrowRight className="size-5 transition group-hover:translate-x-1" />
               </Link>
+              <button type="button" onClick={() => setIntro(true)} className="focus-ring inline-flex h-14 items-center justify-center gap-2 rounded-2xl border border-white/15 px-6 font-semibold transition hover:border-gold-500/60">
+                <PlayCircle className="size-5 text-gold-400" /> Conheça a Rastrek
+              </button>
               {cfg?.company.whatsapp && (
                 <a href={waLink(cfg.company.whatsapp, 'Olá! Quero saber mais sobre o rastreamento Rastrek.')} target="_blank" rel="noopener noreferrer" className="focus-ring inline-flex h-14 items-center justify-center rounded-2xl border border-white/15 px-7 font-semibold transition hover:border-white/40">Falar no WhatsApp</a>
               )}
@@ -255,36 +260,23 @@ export default function Landing() {
         </motion.div>
       </section>
 
-      {/* PARCEIROS */}
-      {(xgs || marte) && (
+      {/* PARCEIRO XGS */}
+      {xgs && (
         <section id="parceiros" className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-          <motion.div {...fade} className="text-center">
-            <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">Parceiros</p>
-            <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Mais vantagens juntos.</h2>
-            <p className="mx-auto mt-4 max-w-2xl text-ink-300">Contrate a Rastrek individualmente ou em conjunto com nossos parceiros. Benefícios sujeitos à confirmação do vínculo.</p>
+          <motion.div {...fade} className="grid items-center gap-10 overflow-hidden rounded-[2rem] border border-white/[0.07] bg-gradient-to-br from-ink-900 to-ink-950 p-8 sm:p-12 md:grid-cols-[220px_1fr]">
+            <div className="mx-auto w-44 sm:w-52">{xgs.logo_url ? <img src={xgs.logo_url} alt={xgs.name} className="h-auto w-full" loading="lazy" /> : <PartnerMark name={xgs.name} />}</div>
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">Parceria</p>
+              <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Cliente {xgs.name} paga menos no rastreamento.</h2>
+              <p className="mt-4 text-ink-300">{xgs.description}</p>
+              {xgs.offers.length > 0 && <div className="mt-5 flex flex-wrap gap-2"><span className="flex items-center gap-1.5 text-sm text-ink-400"><Wifi className="size-4" />Velocidades:</span>{xgs.offers.map((o) => <Badge key={o.id}>{o.name}</Badge>)}</div>}
+              <p className="mt-5 text-sm text-ink-400">O desconto vale somente para o rastreamento e é liberado após a confirmação do vínculo pela nossa equipe.</p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <Link to="/simular"><Button icon={<ArrowRight className="size-4" />}>Simular com desconto XGS</Button></Link>
+                {xgs.website && <a href={xgs.website} target="_blank" rel="noopener noreferrer" className="inline-flex items-center text-sm text-ink-300 underline-offset-4 hover:text-white hover:underline">Conheça a {xgs.name}</a>}
+              </div>
+            </div>
           </motion.div>
-          <div className="mt-12 grid gap-6 md:grid-cols-2">
-            {xgs && (
-              <motion.div {...fade} className="rounded-3xl border border-white/[0.07] bg-ink-900 p-8">
-                <div className="flex items-center justify-between gap-4"><PartnerMark name={xgs.name} logoUrl={xgs.logo_url} /><Wifi className="size-6 text-gold-400" /></div>
-                <p className="mt-4 text-ink-300">{xgs.description}</p>
-                {xgs.offers.length > 0 && <div className="mt-5 flex flex-wrap gap-2">{xgs.offers.map((o) => <Badge key={o.id}>{o.name}</Badge>)}</div>}
-                <p className="mt-5 text-sm text-gold-300">Cliente XGS paga menos no rastreamento.</p>
-                {xgs.website && <a href={xgs.website} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block text-sm text-ink-300 underline-offset-4 hover:text-white hover:underline">Conheça a XGS Telecom</a>}
-              </motion.div>
-            )}
-            {marte && (
-              <motion.div {...fade} className="rounded-3xl border border-white/[0.07] bg-ink-900 p-8">
-                <div className="flex items-center justify-between gap-4"><PartnerMark name={marte.name} logoUrl={marte.logo_url} /><Camera className="size-6 text-gold-400" /></div>
-                <p className="mt-4 text-ink-300">{marte.description}</p>
-                {marte.offers.length > 0 && <div className="mt-5 flex flex-wrap gap-2">{marte.offers.map((o) => <Badge key={o.id}>{o.name}</Badge>)}</div>}
-                {marte.website && <a href={marte.website} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block text-sm text-ink-300 underline-offset-4 hover:text-white hover:underline">Conheça a Marte Track</a>}
-              </motion.div>
-            )}
-          </div>
-          <div className="mt-6 grid gap-3 text-center text-sm sm:grid-cols-4">
-            {['Rastrek individual', 'XGS + Rastrek', 'Marte Track + Rastrek', 'Combo completo'].map((m) => <div key={m} className="rounded-2xl border border-white/5 bg-ink-900/60 px-4 py-3 text-ink-200">{m}</div>)}
-          </div>
         </section>
       )}
 
@@ -307,6 +299,7 @@ export default function Landing() {
       {error && <p className="pb-8 text-center text-sm text-red-400">Não foi possível carregar as condições: {error}</p>}
       <PublicFooter company={cfg?.company} />
       <WhatsAppFab phone={cfg?.company.whatsapp} text="Olá! Vim pelo site e quero saber mais sobre o rastreamento." />
+      <AnimatePresence>{intro && <Suspense fallback={null}><Presentation onClose={() => setIntro(false)} /></Suspense>}</AnimatePresence>
     </div>
   );
 }

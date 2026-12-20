@@ -71,6 +71,15 @@ d('jornada completa do cliente', () => {
     expect(q.rows[0].token_hash).not.toContain(token);
   });
 
+  it('Marte Track/combo desativados não geram novas propostas', async () => {
+    for (const partner_link of ['marte', 'combo']) {
+      const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Teste Parceria', whatsapp: '(77) 98888-4321', city: 'Ibotirama', partner_link,
+        term: 24, consent: true, items: [{ category_id: carro, quantity: 1 }], website: '', elapsed_ms: 9000 } });
+      expect(r.status).toBe(422);
+    }
+    expect(cfg.partners.map((p: any) => p.slug)).toEqual(['xgs']);
+  });
+
   it('link inválido não é enumerável', async () => {
     expect((await call('proposal/abc')).status).toBe(404);
     expect((await call(`proposal/${'A'.repeat(43)}`)).status).toBe(404);
@@ -93,15 +102,19 @@ d('jornada completa do cliente', () => {
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', person, vehicles: await vehicles() } })).status).toBe(403);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '0000', person, vehicles: await vehicles() } })).status).toBe(403);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person: { ...person, document: '11111111111' }, vehicles: await vehicles() } })).status).toBe(422);
-    const ok = await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person, vehicles: await vehicles() } });
+    expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person, vehicles: await vehicles() } })).status).toBe(422); // sem dia de vencimento
+    const ok = await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', due_day: 10, person, vehicles: await vehicles() } });
     expect(ok.status).toBe(200);
     expect(ok.json.ready).toBe(false); // sem modelo contratual aprovado
     expect((await call(`proposal/${token}`)).json.quote.stage).toBe('awaiting_template');
   });
 
   it('contratação liberada após aprovação do modelo; aceite com hash', async () => {
-    await sb.pool.query(`update contract_templates set body = replace(body, '[PENDENTE: inserir aqui as cláusulas do contrato oficial fornecido pelo proprietário]', 'CLÁUSULAS DE TESTE') where status='draft'`);
-    const t = await sb.pool.query(`select id from contract_templates limit 1`);
+    // Modelo oficial: aprovação bloqueada enquanto houver marcações de revisão
+    const t = await sb.pool.query(`select id from contract_templates where name like 'Contrato oficial Rastrek%'`);
+    await expect(asUser(OWNER, `select public.staff_approve_template($1)`, [t.rows[0].id])).rejects.toThrow();
+    // Simula a revisão concluída pelo proprietário (remove as marcações) e aprova
+    await sb.pool.query(`update contract_templates set body = regexp_replace(body, '\\n\\[PENDENTE – REVISÃO:[^\\]]*\\]', '', 'g') where id = $1`, [t.rows[0].id]);
     await asUser(OWNER, `select public.staff_approve_template($1)`, [t.rows[0].id]);
     const p = await call(`proposal/${token}`, { headers: { 'x-verify': '1234' } });
     expect(p.json.quote.stage).toBe('contract_accept');
@@ -109,6 +122,11 @@ d('jornada completa do cliente', () => {
     expect(c.rendered_body).toContain('Maria da Silva');
     expect(c.rendered_body).toContain('ABC1D23');
     expect(c.rendered_body).toContain('R$');
+    expect(c.rendered_body).toContain('Placa: ABC1D23');
+    expect(c.rendered_body).toContain('Data Vencimento: Todo dia 10');
+    expect(c.rendered_body).toContain('CPF: 529.982.247-25');
+    expect(c.rendered_body).toContain('Pessoa: Física');
+    expect(c.rendered_body).not.toMatch(/\{(nome|bens|documento|valorAdesao|dataVencimento)\}/);
     expect((await call(`proposal/${token}`, { body: { action: 'accept_contract', verify: '1234', agree: true, name: 'Maria da Silva', document: '52998224725', sha256: 'x' } })).status).toBe(409);
     expect((await call(`proposal/${token}`, { body: { action: 'accept_contract', verify: '1234', agree: true, name: 'Maria da Silva', document: '11144477735', sha256: c.body_sha256 } })).status).toBe(422);
     const ok = await call(`proposal/${token}`, { body: { action: 'accept_contract', verify: '1234', agree: true, name: 'Maria da Silva', document: '52998224725', sha256: c.body_sha256 } });

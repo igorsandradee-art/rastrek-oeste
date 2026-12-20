@@ -49,12 +49,12 @@ export async function resolveTenant(req: Request): Promise<{ id: string; slug: s
   if (!slug && host) {
     const d = await sb.from('tenant_domains').select('tenant_id').eq('domain', host).maybeSingle();
     if (d.data) {
-      const t = await sb.from('tenants').select('id,slug,name,code_prefix,status').eq('id', d.data.tenant_id).single();
+      const t = await sb.from('tenants').select('id,slug,name,code_prefix,status,legal_name,document').eq('id', d.data.tenant_id).single();
       if (t.data && t.data.status === 'active') return t.data;
     }
   }
   const s = slug || process.env.DEFAULT_TENANT_SLUG || 'rastrek-oeste';
-  const t = await sb.from('tenants').select('id,slug,name,code_prefix,status').eq('slug', s).maybeSingle();
+  const t = await sb.from('tenants').select('id,slug,name,code_prefix,status,legal_name,document').eq('slug', s).maybeSingle();
   if (!t.data || t.data.status !== 'active') throw new HttpError(404, 'Empresa não encontrada');
   return t.data;
 }

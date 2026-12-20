@@ -60,6 +60,7 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
     return { quote_item_id: it.id, brand_name: old?.brand_name ?? it.brand_name ?? '', model_name: old?.model_name ?? it.model_name ?? '', year: String(old?.year ?? it.year ?? ''), plate: old?.plate ?? '', color: old?.color ?? '', chassis: old?.chassis ?? '', renavam: old?.renavam ?? '' };
   }));
   const [err, setErr] = useState<Record<string, string>>({});
+  const [dueDay, setDueDay] = useState<string>(String(p.sensitive?.due_day ?? ''));
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
@@ -81,12 +82,13 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
     if (!normalizePhone(f.phone)) e.phone = 'Telefone inválido';
     if (onlyDigits(f.address_zip).length !== 8) e.address_zip = 'CEP inválido';
     for (const k of ['address_street', 'address_number', 'address_district', 'address_city'] as const) if (!f[k].trim()) e[k] = 'Obrigatório';
+    if (!dueDay) e.due_day = 'Escolha o dia';
     vs.forEach((v, i) => { if (!isPlate(v.plate)) e[`p${i}`] = 'Placa inválida'; if (!/^\d{4}$/.test(v.year)) e[`y${i}`] = 'Ano'; if (!v.color.trim()) e[`c${i}`] = 'Cor'; });
     setErr(e);
     if (Object.keys(e).length) { toast('error', 'Revise os campos destacados.'); return; }
     setBusy(true);
     try {
-      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document), phone: onlyDigits(f.phone), address_zip: onlyDigits(f.address_zip) }, vehicles: vs } });
+      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: Number(dueDay), person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document), phone: onlyDigits(f.phone), address_zip: onlyDigits(f.address_zip) }, vehicles: vs } });
       toast('success', 'Dados enviados com sucesso!');
       onDone();
     } catch (x: any) { toast('error', x.message); } finally { setBusy(false); }
@@ -133,6 +135,13 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
             </div>
           ))}
         </div>
+      </Card>
+      <Card className="p-5 sm:p-6">
+        <Field label="Dia de vencimento das mensalidades" error={err.due_day} hint="A 1ª mensalidade é grátis; as cobranças seguintes vencem neste dia.">
+          <select value={dueDay} onChange={(e) => setDueDay(e.target.value)} className="focus-ring h-12 w-full rounded-xl border border-white/10 bg-ink-850 px-3 text-white sm:w-48">
+            <option value="">Selecione</option>{Array.from({ length: 28 }, (_, i) => <option key={i + 1} value={i + 1}>Dia {i + 1}</option>)}
+          </select>
+        </Field>
       </Card>
       <Button size="lg" className="w-full" loading={busy} onClick={submit}>Enviar dados para o contrato</Button>
     </div>

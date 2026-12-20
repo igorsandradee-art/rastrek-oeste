@@ -40,7 +40,7 @@ export default function Validations() {
   ];
   return (
     <div>
-      <PageHeader title="Validações de parceiros" subtitle="Confirme o vínculo do cliente com XGS/Marte Track (consulta externa) antes de liberar o desconto." />
+      <PageHeader title="Validações de parceiros" subtitle="Confirme o vínculo do cliente com a XGS Telecom (consulta externa) antes de liberar o desconto." />
       <Segmented className="mb-4" value={tab} onChange={setTab} options={[{ value: 'pending', label: 'Pendentes' }, { value: 'all', label: 'Histórico' }]} />
       <DataTable rows={data} loading={loading} cols={cols} onRow={(r) => nav(`/admin/orcamentos/${r.quote_id}`)} searchKeys={['quote.code', 'quote.contact_name', 'quote.company_name', 'quote.whatsapp']} exportName="validacoes" empty="Nenhuma validação pendente 🎉" />
       <Modal open={!!dec} onClose={() => setDec(null)} title={dec?.approve ? 'Aprovar vínculo' : 'Reprovar vínculo'}

@@ -8,17 +8,18 @@ import { PageHeader, FieldInput, type FieldDef } from '../components';
 import { loadPricingCfg } from '../pricingCfg';
 import { useAdmin } from '../ctx';
 
-const CHANNELS: [Channel, string][] = [['conventional', 'Convencional'], ['xgs', 'XGS'], ['marte', 'Marte Track'], ['combo', 'Combo XGS+Marte']];
+// Marte Track e combo desativados (2026-12): regras antigas permanecem no banco, inativas.
+const CHANNELS: [Channel, string][] = [['conventional', 'Convencional'], ['xgs', 'XGS']];
 const COST_FIELDS: FieldDef[] = [
   { key: 'equipment_cents', label: 'Rastreador (por veículo)', type: 'money' }, { key: 'installation_cents', label: 'Instalação (por veículo)', type: 'money' },
-  { key: 'freight_cents', label: 'Frete (por veículo)', type: 'money' }, { key: 'blocker_cents', label: 'Bloqueador (por veículo)', type: 'money' },
+  { key: 'freight_cents', label: 'Frete (por veículo) — fora do cálculo atual', type: 'money' }, { key: 'blocker_cents', label: 'Bloqueador (por veículo) — fora do cálculo atual', type: 'money' },
   { key: 'other_per_vehicle_cents', label: 'Outros custos iniciais por veículo', type: 'money' },
   { key: 'op_monthly_essencial_cents', label: 'Custo operacional mensal — Essencial', type: 'money', hint: 'Inclui chip/franquia (não duplicar).' },
   { key: 'op_monthly_premium_cents', label: 'Custo operacional mensal — Premium', type: 'money' },
   { key: 'tow_monthly_cents', label: 'Guincho por placa/mês', type: 'money' }, { key: 'premium_op_includes_tow', label: 'Custo Premium já inclui guincho', type: 'bool' },
-  { key: 'tax_bp', label: 'Impostos sobre receita', type: 'percent' }, { key: 'commission_bp', label: 'Comissões sobre receita', type: 'percent' }, { key: 'reserve_bp', label: 'Reservas sobre receita', type: 'percent' },
+  { key: 'tax_bp', label: 'Impostos sobre receita', type: 'percent' }, { key: 'commission_bp', label: 'Comissões sobre receita — fora do cálculo atual', type: 'percent' }, { key: 'reserve_bp', label: 'Reservas sobre receita', type: 'percent' },
   { key: 'franchise_monthly_cents', label: 'Franquia mensal', type: 'money' }, { key: 'chip_unit_monthly_cents', label: 'Chip (unidade/mês)', type: 'money' }, { key: 'chip_count', label: 'Quantidade de chips', type: 'number' },
-  { key: 'other_fixed_monthly_cents', label: 'Outros custos fixos mensais', type: 'money' }, { key: 'pending_notes', label: 'Pendências de custo (anotações)', type: 'textarea' },
+  { key: 'other_fixed_monthly_cents', label: 'Outros custos fixos mensais (ex.: DAS-MEI)', type: 'money' }, { key: 'pending_notes', label: 'Pendências de custo (anotações)', type: 'textarea' },
 ];
 
 export default function Pricing() {

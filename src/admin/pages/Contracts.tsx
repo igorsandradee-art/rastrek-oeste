@@ -3,12 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, CheckCircle2, Eye } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, Field, Input, Modal, Segmented, Textarea, Notice, useToast } from '@/components/ui';
-import { CONTRACT_FIELDS, renderContract } from '@/shared/contract';
+import { CONTRACT_FIELDS, LEGACY_FIELDS, renderContract } from '@/shared/contract';
 import { fmtDoc } from '@/shared/validators';
 import { DataTable, PageHeader, StatusBadge, fmtDate, type Col } from '../components';
 import { useAdmin, useData } from '../ctx';
 
-const SAMPLE: Record<string, string> = Object.fromEntries(CONTRACT_FIELDS.map((f) => [f.key, `[${f.label}]`]));
+const SAMPLE: Record<string, string> = Object.fromEntries([...CONTRACT_FIELDS, ...LEGACY_FIELDS].map((f) => [f.key, `[${f.label}]`]));
 
 function TemplateEditor({ tpl, onClose, onSaved }: { tpl: any; onClose: () => void; onSaved: () => void }) {
   const { tenant, can } = useAdmin(); const toast = useToast();
@@ -17,7 +17,7 @@ function TemplateEditor({ tpl, onClose, onSaved }: { tpl: any; onClose: () => vo
   const locked = tpl.status !== 'draft' && !!tpl.id;
   const insert = (k: string) => {
     const el = ref.current; if (!el) return;
-    const s = el.selectionStart, e = el.selectionEnd, tag = `{{${k}}}`;
+    const s = el.selectionStart, e = el.selectionEnd, tag = LEGACY_FIELDS.some((f) => f.key === k) ? `{${k}}` : `{{${k}}}`;
     setT({ ...t, body: t.body.slice(0, s) + tag + t.body.slice(e) });
     requestAnimationFrame(() => { el.focus(); el.selectionStart = el.selectionEnd = s + tag.length; });
   };
@@ -44,7 +44,9 @@ function TemplateEditor({ tpl, onClose, onSaved }: { tpl: any; onClose: () => vo
         <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_220px]">
           <Textarea ref={ref} value={t.body} onChange={(e) => setT({ ...t, body: e.target.value })} className="min-h-[50vh] font-mono text-[13px]" />
           <div><p className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-400">Campos dinâmicos</p>
-            <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">{CONTRACT_FIELDS.map((f) => <button key={f.key} type="button" onClick={() => insert(f.key)} className="rounded-lg border border-white/5 px-2.5 py-1.5 text-left text-xs hover:border-gold-500/50 hover:text-gold-300">{f.label}</button>)}</div></div>
+            <div className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">{LEGACY_FIELDS.map((f) => <button key={f.key} type="button" onClick={() => insert(f.key)} title={`{${f.key}}`} className="rounded-lg border border-white/5 px-2.5 py-1.5 text-left text-xs hover:border-gold-500/50 hover:text-gold-300"><span className="font-mono text-gold-400/80">{`{${f.key}}`}</span> {f.label}</button>)}
+              <p className="mb-1 mt-3 text-[11px] uppercase tracking-wider text-ink-500">Campos adicionais</p>
+              {CONTRACT_FIELDS.map((f) => <button key={f.key} type="button" onClick={() => insert(f.key)} className="rounded-lg border border-white/5 px-2.5 py-1.5 text-left text-xs hover:border-gold-500/50 hover:text-gold-300">{f.label}</button>)}</div></div>
         </div>
       )}
     </Modal>

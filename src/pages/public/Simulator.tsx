@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { User, Building2, Truck, ArrowLeft, ArrowRight, Plus, Minus, Trash2, Search, Check, Wifi, Camera, Ban, Layers, Pencil } from 'lucide-react';
+import { User, Building2, Truck, ArrowLeft, ArrowRight, Plus, Minus, Trash2, Search, Check, Wifi, Ban, Pencil } from 'lucide-react';
 import { useConfig } from '@/lib/config';
 import { api } from '@/lib/api';
 import { getAttribution } from '@/lib/tracking';
@@ -12,7 +12,7 @@ import { maskPhone, normalizePhone, onlyDigits, isCPF, isCNPJ, maskDoc, isEmail 
 import type { PublicConfig } from '@/lib/types';
 
 type CustomerType = 'pf' | 'pj' | 'frota';
-type PartnerLink = 'none' | 'xgs' | 'marte' | 'combo';
+type PartnerLink = 'none' | 'xgs';
 interface Item { uid: string; category_id: string; brand_id?: string; brand_name?: string; model_id?: string; model_name?: string; year?: number; quantity: number }
 const STEPS = ['Perfil', 'Seus dados', 'Parcerias', 'Veículos', 'Confirmar'];
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -39,7 +39,6 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
     return cfg.brands.filter((b) => ids.has(b.id) && b.name.toLowerCase().includes(q.toLowerCase()));
   }, [cfg, it.category_id, q]);
   const models = useMemo(() => cfg.models.filter((m) => m.category_id === it.category_id && m.brand_id === it.brand_id && m.name.toLowerCase().includes(mq.toLowerCase())), [cfg, it, mq]);
-  const model = cfg.models.find((m) => m.id === it.model_id);
   const hasCatalog = cfg.models.some((m) => m.category_id === it.category_id);
   const valid = !!it.category_id && it.quantity >= 1;
   const name = [it.brand_name, it.model_name].filter(Boolean).join(' ') || cat?.name || 'Veículo';
@@ -120,7 +119,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
         <div className="flex flex-col items-center justify-center rounded-2xl bg-[radial-gradient(ellipse_at_bottom,rgba(253,184,19,0.12),transparent_70%)] p-4">
           <AnimatePresence mode="wait">
             <motion.div key={(it.model_id ?? '') + it.category_id} initial={{ x: -60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0 }} transition={{ type: 'spring', stiffness: 120, damping: 18 }} className="w-full">
-              <VehicleImage src={model?.image_url ?? cat?.generic_image_url} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
+              <VehicleImage src={cat?.generic_image_url} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
             </motion.div>
           </AnimatePresence>
           <p className="mt-3 text-center text-sm font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>
@@ -164,7 +163,6 @@ export default function Simulator() {
   if (!cfg) return <div className="flex min-h-screen items-center justify-center"><Spinner className="size-7" /></div>;
 
   const xgs = cfg.partners.find((p) => p.slug === 'xgs');
-  const marte = cfg.partners.find((p) => p.slug === 'marte');
   const totalQty = items.reduce((s, i) => s + i.quantity, 0);
 
   const validate = (s: number) => {
@@ -178,7 +176,7 @@ export default function Simulator() {
       if (doc && !(doc.length === 11 ? isCPF(doc) : isCNPJ(doc))) e.document = 'CPF/CNPJ inválido';
       if (d.email && !isEmail(d.email)) e.email = 'E-mail inválido';
     }
-    if (s === 2 && (partner === 'xgs' || partner === 'combo') && xgs?.offers.length && !offerId) e.offer = 'Selecione seu plano de internet XGS';
+    if (s === 2 && partner === 'xgs' && xgs?.offers.length && !offerId) e.offer = 'Selecione seu plano de internet XGS';
     if (s === 3 && !items.length) e.items = 'Adicione pelo menos um veículo';
     if (s === 4 && !consent) e.consent = 'Autorize o uso dos dados para gerar a proposta';
     setErrors(e);
@@ -252,15 +250,13 @@ export default function Simulator() {
 
             {step === 2 && (
               <>
-                <h1 className="mt-2 text-3xl font-bold tracking-tight">Você é cliente de algum parceiro?</h1>
-                <p className="mt-2 text-ink-300">Clientes parceiros podem ter condições especiais no rastreamento, após confirmação do vínculo.</p>
+                <h1 className="mt-2 text-3xl font-bold tracking-tight">Você é cliente XGS Telecom?</h1>
+                <p className="mt-2 text-ink-300">Clientes XGS têm mensalidades menores no rastreamento, após a confirmação do vínculo.</p>
                 <div className="mt-8 space-y-3">
-                  <OptionCard active={partner === 'none'} onClick={() => setPartner('none')} icon={<Ban className="size-6" />} title="Não sou cliente parceiro" text="Rastrek individual" />
+                  <OptionCard active={partner === 'none'} onClick={() => setPartner('none')} icon={<Ban className="size-6" />} title="Não sou cliente XGS" text="Rastrek individual" />
                   {xgs && <OptionCard active={partner === 'xgs'} onClick={() => setPartner('xgs')} icon={<Wifi className="size-6" />} title={`Sou cliente ${xgs.name}`} text="XGS + Rastrek" />}
-                  {marte && <OptionCard active={partner === 'marte'} onClick={() => setPartner('marte')} icon={<Camera className="size-6" />} title={`Sou cliente ${marte.name}`} text="Marte Track + Rastrek" />}
-                  {xgs && marte && <OptionCard active={partner === 'combo'} onClick={() => setPartner('combo')} icon={<Layers className="size-6" />} title="Sou cliente dos dois" text="Combo completo" />}
                 </div>
-                {(partner === 'xgs' || partner === 'combo') && xgs && xgs.offers.length > 0 && (
+                {partner === 'xgs' && xgs && xgs.offers.length > 0 && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="mt-6">
                     <p className="mb-3 text-sm font-medium text-ink-200">Qual a velocidade da sua internet XGS?</p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -283,12 +279,11 @@ export default function Simulator() {
                   <AnimatePresence initial={false}>
                     {items.map((it) => {
                       const c = cfg.categories.find((x) => x.id === it.category_id);
-                      const m = cfg.models.find((x) => x.id === it.model_id);
                       const name = [it.brand_name, it.model_name].filter(Boolean).join(' ') || c?.name;
                       return (
                         <motion.div key={it.uid} layout initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 30, height: 0 }}
                           className="flex items-center gap-4 rounded-2xl border border-white/10 bg-ink-900 p-3">
-                          <VehicleImage src={m?.image_url ?? c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
+                          <VehicleImage src={c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>
                             <p className="text-sm text-ink-300">{c?.name} · {it.quantity} {it.quantity > 1 ? 'unidades' : 'unidade'}</p>
@@ -323,7 +318,7 @@ export default function Simulator() {
                   <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-ink-300">
                     <dt>Cliente</dt><dd className="text-white">{type === 'pf' ? d.contact_name : d.company_name}</dd>
                     <dt>WhatsApp</dt><dd className="text-white">{maskPhone(d.whatsapp)}</dd>
-                    <dt>Parceria</dt><dd className="text-white">{{ none: 'Nenhuma', xgs: 'XGS Telecom', marte: 'Marte Track', combo: 'XGS + Marte Track' }[partner]}</dd>
+                    <dt>Parceria</dt><dd className="text-white">{partner === 'xgs' ? 'XGS Telecom' : 'Nenhuma'}</dd>
                     <dt>Veículos</dt><dd className="text-white">{totalQty}</dd>
                   </dl>
                 </div>

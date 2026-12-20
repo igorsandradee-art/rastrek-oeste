@@ -51,6 +51,11 @@ describe('contrato e fluxo', () => {
     expect(r.text).toBe('A Maria B —');
     expect(r.missing).toEqual(['plano.prazo']);
   });
+  it('aceita metadados do sistema anterior sem tocar em chaves desconhecidas', () => {
+    const r = renderContract('{nome} ({tipoPessoa}: {documento}) {{plano.nome}} {outro} {valorAdesao}', { nome: 'Ana', tipoPessoa: 'CPF', documento: '1', 'plano.nome': 'Premium' });
+    expect(r.text).toBe('Ana (CPF: 1) Premium {outro} —');
+    expect(r.missing).toEqual(['valorAdesao']);
+  });
   const base = { quote_status: 'generated', partner_status: 'not_required', contract_status: 'not_started', payment_status: 'not_started',
     installation_status: 'not_released', client_status: 'lead', selected_tier: null, has_custom_items: false,
     valid_until: new Date(Date.now() + 86400000).toISOString(), partner_link: 'none', channel: 'conventional' };

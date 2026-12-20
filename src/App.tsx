@@ -9,6 +9,7 @@ const Simulator = lazy(() => import('./pages/public/Simulator'));
 const ProposalPage = lazy(() => import('./pages/public/Proposal'));
 const Institutional = lazy(() => import('./pages/public/Institutional'));
 const Privacy = lazy(() => import('./pages/public/Privacy'));
+const PresentationPage = lazy(() => import('./pages/public/Presentation'));
 const AdminApp = lazy(() => import('./admin/AdminApp'));
 
 const Loading = () => <div className="flex min-h-[60vh] items-center justify-center"><Spinner className="size-7" /></div>;
@@ -31,6 +32,7 @@ export default function App() {
                   <Route path="/p/:token" element={<ProposalPage />} />
                   <Route path="/institucional" element={<Institutional />} />
                   <Route path="/privacidade" element={<Privacy />} />
+                  <Route path="/apresentacao" element={<PresentationPage />} />
                   <Route path="*" element={<Landing />} />
                 </Routes>
               </Suspense>

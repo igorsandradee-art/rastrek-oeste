@@ -7,10 +7,10 @@ Plataforma SaaS de comercialização, contratação e gestão de rastreamento ve
 
 | Área | Funcionalidades |
 |---|---|
-| Site público | Landing page, planos “a partir de” (tabela vigente), Triplo Benefício, parceiros, FAQ, apresentação institucional (PDF), privacidade, WhatsApp |
-| Simulador | PF / empresa / frota, parceria XGS (velocidades, sem preços) / Marte / combo, catálogo pesquisável de marcas e modelos, vários veículos e quantidades, prazo, consentimento LGPD, antispam |
+| Site público | Landing page, apresentação institucional animada e opcional (`/apresentacao`, com “Pular para a simulação”), planos “a partir de”, Triplo Benefício, parceria XGS (velocidades, sem preços de internet), FAQ, institucional em PDF, privacidade, WhatsApp |
+| Simulador | PF / empresa / frota, parceria XGS (velocidades, sem preços), catálogo pesquisável de marcas e modelos, vários veículos e quantidades, prazo, consentimento LGPD, antispam |
 | Proposta | Código único, link individual seguro (token aleatório, só o hash fica no banco, expira), animação do veículo (Essencial: entra em cena; Premium: guincho com o mesmo modelo), composição de frota, comparação de planos com preço convencional riscado e economia, troca de prazo, PDF comparativo ou de um plano (corporativo detalhado para PJ/frota), compartilhar, WhatsApp |
-| Contratação | Validação manual de parceiro (prazo configurável), aceite de valores convencionais em caso de reprovação, dados do contratante e veículos (verificação de identidade pelos 4 últimos dígitos do WhatsApp), contrato gerado a partir do modelo aprovado, aceite eletrônico com hash SHA‑256 e evidências, PDF do contrato |
+| Contratação | Validação manual XGS (prazo configurável), dia de vencimento escolhido pelo cliente, aceite de valores convencionais em caso de reprovação, dados do contratante e veículos (verificação de identidade pelos 4 últimos dígitos do WhatsApp), contrato oficial com campos dinâmicos (`{nome}`, `{bens}`…) a partir do modelo aprovado, aceite eletrônico com hash SHA‑256 e evidências, PDF do contrato |
 | Pagamento | PIX estático BR Code (QR + copia e cola) com valor exato e identificador, upload de comprovante para armazenamento privado (tipo verificado pelo conteúdo, até 5 MB, duplicidade bloqueada), aprovação somente com confirmação bancária |
 | Instalação | Liberada após pagamento, agendamento, instalador, IMEI/ICCID por veículo, ativação do cliente e geração das mensalidades (1ª grátis) |
 | Admin | Visão geral (KPIs, MRR, previsto × recebido, funil), CRM Kanban, orçamentos, proposta manual, clientes PF/PJ, veículos, validações, contratos + editor de modelos com campos dinâmicos, pagamentos, instalações, catálogo com imagens, preços e custos com matriz de validação de margem, benefícios/FAQ/campanhas, descontos, parceiros, divulgação (links ref/UTM, desempenho por canal, simulador de crescimento), relatórios (CSV/Excel/PDF), usuários e perfis, configurações (identidade, PIX, regras, LGPD), notificações internas |
@@ -46,4 +46,6 @@ npm run test:db               # migrações + RLS/isolamento (requer Postgres lo
 E2E_DATABASE_URL=postgres://... npx vitest run tests/e2e.flow.test.ts   # jornada completa
 ```
 
-Publicação: veja [docs/PUBLICACAO.md](docs/PUBLICACAO.md). Pendências: [docs/PENDENCIAS.md](docs/PENDENCIAS.md).
+Marte Track foi desativada (2026-12): não aparece no site nem em novas propostas; registros antigos são preservados.
+
+Publicação: veja [docs/PUBLICACAO.md](docs/PUBLICACAO.md). Pendências: [docs/PENDENCIAS.md](docs/PENDENCIAS.md). Revisão contratual: [docs/CONTRATO_REVISAO.md](docs/CONTRATO_REVISAO.md).

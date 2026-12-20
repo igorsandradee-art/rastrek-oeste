@@ -37,7 +37,8 @@ async function publicConfig(req: Request) {
   return json({
     tenant: { slug: tenant.slug, name: tenant.name },
     company: { name: st.brand_name, slogan: st.slogan, about: st.about_text, whatsapp: st.whatsapp, email: st.email, phone: st.phone, address: st.address,
-      city: st.city, state: st.state, instagram: st.instagram, website: st.website, logo_url: st.logo_url, logo_light_url: st.logo_light_url },
+      city: st.city, state: st.state, instagram: st.instagram, website: st.website, logo_url: st.logo_url, logo_light_url: st.logo_light_url,
+      legal_name: (tenant as any).legal_name ?? null, document: (tenant as any).document ?? null },
     rules: { allowed_terms: st.allowed_terms, default_term: st.default_term, partner_validation_hours: st.partner_validation_hours,
       proposal_validity_days: st.proposal_validity_days, consent_text: st.consent_text, consent_version: st.consent_version, privacy_text: st.privacy_text },
     categories: cats.data ?? [], brands: brands.data ?? [], models: models.data ?? [],

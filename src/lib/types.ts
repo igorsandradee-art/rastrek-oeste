@@ -27,6 +27,7 @@ export interface Proposal {
   company: Company & { partner_validation_hours: number; allowed_terms: number[] };
   verified: boolean;
   sensitive: null | {
+    due_day?: number | null;
     customer: any; contract: { rendered_body: string; body_sha256: string; status: string; accepted_at: string | null; template_version: number } | null;
     payments: { id: string; kind: string; installment: number; amount_cents: number; due_date: string | null; status: string; txid: string | null; rejection_reason: string | null }[];
     installation: { status: string; scheduled_date: string | null; scheduled_time: string | null; address: string | null } | null;

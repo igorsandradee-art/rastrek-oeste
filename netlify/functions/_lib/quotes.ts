@@ -80,6 +80,12 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
   const mMap = new Map((must(models as any) as any[]).map((m) => [m.id, m]));
   const bMap = new Map((must(brands as any) as any[]).map((b) => [b.id, b]));
 
+  // Parceria só é aceita se o(s) parceiro(s) estiver(em) ativo(s) — ex.: Marte Track desativada não gera novas propostas.
+  if (input.partner_link !== 'none') {
+    const need = input.partner_link === 'combo' ? ['xgs', 'marte'] : [input.partner_link];
+    const act = must(await sb.from('partners').select('slug').eq('tenant_id', tenant.id).eq('active', true).in('slug', need)) as any[];
+    if (act.length !== need.length) throw new HttpError(422, 'Parceria indisponível para novas contratações');
+  }
   let offerLabel: string | null = null;
   if (input.partner_offer_id && input.partner_link !== 'none') {
     const o = await sb.from('partner_offers').select('name').eq('tenant_id', tenant.id).eq('id', input.partner_offer_id).maybeSingle();
@@ -192,6 +198,30 @@ async function tenantBundle(tenantId: string) {
   return { settings: settings.data as any, tenant: tenant.data as any, benefits: benefits.data ?? [], campaign: camp };
 }
 
+const num = (c: number) => fmtBRL(c).replace(/^R\$\s?/, '').trim();
+const PLAN = (t: string) => (t === 'premium' ? 'Premium' : 'Essencial');
+
+/** Metadados do sistema anterior ({nome}, {bens}…), para reaproveitar o contrato oficial sem reescrevê-lo. */
+function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: string) {
+  const pj = customer?.person_type === 'pj';
+  const phone = fmtPhone(customer?.phone);
+  const lineMonthly = new Map<string, number>((tr.lines ?? []).map((l: any) => [l.category_id, l.unitMonthly]));
+  const bens = vehicles.length ? [`Total de Rastreadores Instalados: ${vehicles.length} unidade(s).`, '',
+    ...vehicles.map((v) => `Placa: ${v.plate ?? '—'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(q.selected_tier)}${lineMonthly.has(v.category_id) ? ` (R$ ${num(lineMonthly.get(v.category_id)!)}/mês)` : ''}`)].join('\n') : '';
+  const dd = Number(q.contract_data?.due_day);
+  const due = dd >= 1 && dd <= 28 ? `Todo dia ${dd}` : '';
+  return {
+    nome: customer?.name ?? '', nomeUpper: (customer?.name ?? '').toUpperCase(),
+    pessoa: customer ? (pj ? 'Jurídica' : 'Física') : '', tipoPessoa: customer ? (pj ? 'CNPJ' : 'CPF') : '',
+    documento: fmtDoc(customer?.document), endereco: addr, enderecoUpper: addr.toUpperCase(),
+    cidade: customer?.address_city ?? '', uf: customer?.address_state ?? '',
+    telefone: phone, celular: phone, email: customer?.email ?? '',
+    valorAdesao: num(tr.adhesion), valorMensalidade: num(tr.monthly), valorTotalMensalidade: num(tr.monthly),
+    dataVencimento: due, bens, prazoMeses: String(q.term_months), plano: PLAN(q.selected_tier),
+    dataExtenso: new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Bahia' }),
+  };
+}
+
 function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
   const t = q.selected_tier as Tier;
   const tr = q.pricing.tiers[t];
@@ -211,6 +241,7 @@ function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
     'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ')} ${v.year ?? ''} — Placa ${v.plate ?? '—'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''}`).join('\n'),
     'veiculos.quantidade': String(vehicles.length), beneficios: benefits, 'proposta.codigo': q.code,
     data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' }),
+    ...legacyVars(q, tr, customer, vehicles, addr),
   };
 }
 
@@ -259,7 +290,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
     ]);
     const customer = q.customer_id ? (await sb.from('customers').select('person_type,name,trade_name,document,responsible_name,responsible_document,email,phone,address_zip,address_street,address_number,address_complement,address_district,address_city,address_state').eq('id', q.customer_id).single()).data : null;
     sensitive = {
-      customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [],
+      customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [], due_day: q.contract_data?.due_day ?? null,
       pix: s.pix_key ? { key: s.pix_key, key_type: s.pix_key_type, beneficiary: s.pix_beneficiary, city: s.pix_city, instructions: s.pix_instructions } : null,
     };
   }
@@ -275,7 +306,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
       whatsapp_hint: `••••${onlyDigits(q.whatsapp).slice(-4).replace(/\d/g, '•')}`.slice(0, 8),
     },
     items: (items.data ?? []).map((i: any) => ({ ...i, kind: (catMap.get(i.category_id) as any)?.kind ?? 'car',
-      image_url: i.image_url || (catMap.get(i.category_id) as any)?.generic_image_url || null })),
+      image_url: (catMap.get(i.category_id) as any)?.generic_image_url || null })),
     pricing: q.pricing,
     benefits: bundle.benefits, campaign: bundle.campaign,
     partnerValidation: pv.data ? { status: pv.data.status, due_at: pv.data.due_at } : null,
@@ -408,6 +439,8 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
         if (!str(v.color, 30)) errs.push('Cor do veículo obrigatória');
         if (!items.find((i) => i.id === v.quote_item_id)) errs.push('Veículo não pertence à proposta');
       }
+      const dueDay = Number(body.due_day);
+      if (!(Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 28)) errs.push('Escolha o dia de vencimento das mensalidades');
       if (errs.length) throw new HttpError(422, [...new Set(errs)].join('. '));
       // Verifica distribuição por item
       for (const it of items) if (vs.filter((v: any) => v.quote_item_id === it.id).length !== it.quantity) throw new HttpError(422, 'Quantidade de veículos por categoria não confere com a proposta');
@@ -435,8 +468,8 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
           brand_name: optStr(v.brand_name, 60) ?? it.brand_name, model_name: optStr(v.model_name, 80) ?? it.model_name, year: Number(v.year),
           plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), tier: line?.appliedTier ?? q.selected_tier };
       })));
-      must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, submitted_at: new Date().toISOString() } }).eq('id', q.id));
-      q.customer_id = customerId;
+      must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, due_day: dueDay, submitted_at: new Date().toISOString() } }).eq('id', q.id));
+      q.customer_id = customerId; q.contract_data = { ...(q.contract_data ?? {}), due_day: dueDay };
       const ready = await tryPrepareContract(q);
       if (!ready) {
         must(await sb.from('quotes').update({ contract_status: 'awaiting_template' }).eq('id', q.id));

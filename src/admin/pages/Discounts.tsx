@@ -6,7 +6,7 @@ import { fmtPct } from '@/shared/money';
 import { useAdmin } from '../ctx';
 
 const KIND = [{ value: 'quantity', label: 'Quantidade' }, { value: 'category', label: 'Categoria' }, { value: 'partner', label: 'Parceiro' }, { value: 'term', label: 'Prazo' }, { value: 'campaign', label: 'Campanha' }];
-const CH = [{ value: 'conventional', label: 'Convencional' }, { value: 'xgs', label: 'XGS' }, { value: 'marte', label: 'Marte' }, { value: 'combo', label: 'Combo' }];
+const CH = [{ value: 'conventional', label: 'Convencional' }, { value: 'xgs', label: 'XGS' }];
 
 export default function Discounts() {
   const { tenant } = useAdmin(); const toast = useToast();

@@ -66,7 +66,7 @@ export function PublicHeader({ whatsapp, logoUrl }: { whatsapp?: string | null; 
   );
 }
 
-export function PublicFooter({ company }: { company?: { name: string; slogan: string | null; whatsapp: string | null; email: string | null; city: string | null; state: string | null; instagram: string | null } | null }) {
+export function PublicFooter({ company }: { company?: { name: string; slogan: string | null; whatsapp: string | null; email: string | null; city: string | null; state: string | null; instagram: string | null; address?: string | null; legal_name?: string | null; document?: string | null } | null }) {
   return (
     <footer className="border-t border-white/5 bg-ink-950">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-3">
@@ -78,13 +78,15 @@ export function PublicFooter({ company }: { company?: { name: string; slogan: st
           <p className="font-semibold text-white">Contato</p>
           {company?.whatsapp && <a className="block hover:text-white" href={waLink(company.whatsapp, 'Olá!')} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
           {company?.email && <a className="block hover:text-white" href={`mailto:${company.email}`}>{company.email}</a>}
-          {company?.instagram && <a className="block hover:text-white" href={`https://instagram.com/${company.instagram.replace('@', '')}`} target="_blank" rel="noopener noreferrer">Instagram {company.instagram}</a>}
-          {company?.city && <p>{company.city}{company.state ? ` — ${company.state}` : ''}</p>}
+          {company?.instagram && <a className="block hover:text-white" href={`https://instagram.com/${company.instagram.replace('@', '')}`} target="_blank" rel="noopener noreferrer">Instagram @{company.instagram.replace('@', '')}</a>}
+          {company?.city && <p>{company.address ? `${company.address} — ` : ''}{company.city}{company.state ? `-${company.state}` : ''}</p>}
+          {company?.document && <p className="text-xs text-ink-500">{company.legal_name ? `${company.legal_name} · ` : ''}CNPJ {company.document.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}</p>}
         </div>
         <div className="space-y-2 text-sm text-ink-300">
           <p className="font-semibold text-white">Links</p>
           <Link to="/simular" className="block hover:text-white">Simular orçamento</Link>
-          <Link to="/institucional" className="block hover:text-white">Apresentação institucional</Link>
+          <Link to="/apresentacao" className="block hover:text-white">Conheça a Rastrek</Link>
+          <Link to="/institucional" className="block hover:text-white">Apresentação institucional (PDF)</Link>
           <Link to="/privacidade" className="block hover:text-white">Privacidade e LGPD</Link>
           <Link to="/admin" className="block hover:text-white">Área administrativa</Link>
         </div>

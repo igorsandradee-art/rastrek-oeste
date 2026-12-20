@@ -1,4 +1,4 @@
-// Renderização de modelos contratuais com campos dinâmicos {{campo}}.
+// Renderização de modelos contratuais com campos dinâmicos {{campo}} e metadados legados {campo} (sistema anterior).
 export const CONTRACT_FIELDS: { key: string; label: string }[] = [
   { key: 'empresa.nome', label: 'Empresa — razão social' },
   { key: 'empresa.documento', label: 'Empresa — CNPJ' },
@@ -23,11 +23,41 @@ export const CONTRACT_FIELDS: { key: string; label: string }[] = [
   { key: 'data', label: 'Data de emissão' },
 ];
 
+/** Metadados do sistema anterior, aceitos como {nome} no texto do contrato. */
+export const LEGACY_FIELDS: { key: string; label: string }[] = [
+  { key: 'nome', label: 'Nome do cliente' },
+  { key: 'nomeUpper', label: 'Nome (maiúsculas)' },
+  { key: 'pessoa', label: '"Física" ou "Jurídica"' },
+  { key: 'tipoPessoa', label: '"CPF" ou "CNPJ"' },
+  { key: 'documento', label: 'CPF/CNPJ' },
+  { key: 'endereco', label: 'Endereço completo' },
+  { key: 'enderecoUpper', label: 'Endereço (maiúsculas)' },
+  { key: 'cidade', label: 'Cidade do cliente' },
+  { key: 'uf', label: 'UF do cliente' },
+  { key: 'telefone', label: 'Telefone' },
+  { key: 'celular', label: 'Celular' },
+  { key: 'email', label: 'E-mail' },
+  { key: 'valorAdesao', label: 'Valor da adesão (ex.: 200,00)' },
+  { key: 'valorMensalidade', label: 'Valor da mensalidade' },
+  { key: 'valorTotalMensalidade', label: 'Valor total mensal' },
+  { key: 'dataVencimento', label: 'Vencimento das mensalidades' },
+  { key: 'dataExtenso', label: 'Data por extenso' },
+  { key: 'bens', label: 'Lista de veículos e planos' },
+  { key: 'prazoMeses', label: 'Prazo contratado (meses)' },
+  { key: 'plano', label: 'Plano (Essencial/Premium)' },
+];
+const LEGACY_KEYS = new Set(LEGACY_FIELDS.map((f) => f.key));
+
 export type ContractVars = Record<string, string>;
 
 export function renderContract(body: string, vars: ContractVars): { text: string; missing: string[] } {
   const missing: string[] = [];
   const text = body.replace(/\{\{\s*([a-z_.]+)\s*\}\}/gi, (_, k: string) => {
+    const v = vars[k];
+    if (v == null || v === '') { missing.push(k); return '—'; }
+    return v;
+  }).replace(/(?<!\{)\{([a-zA-Z]+)\}(?!\})/g, (all, k: string) => {
+    if (!LEGACY_KEYS.has(k)) return all;
     const v = vars[k];
     if (v == null || v === '') { missing.push(k); return '—'; }
     return v;

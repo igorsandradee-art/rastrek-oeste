@@ -3,6 +3,8 @@
 Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
 ## 0. Antes de tudo: backup e ambiente de teste
+
+> **Reaproveitar o Supabase e o Netlify da versão 2.0:** envie antes o ZIP da 2.0 e o backup do banco. Vou conferir conflitos de nomes de tabelas e preparar o mapeamento dos dados e usuários. Não rode estas migrações no banco da 2.0 sem essa conferência.
 1. No Supabase atual (versão 2.0), abra **Database → Backups** e baixe o backup mais recente (ou peça para eu gerar o `pg_dump`).
 2. Crie um **projeto Supabase novo só para teste** (gratuito). Faça tudo primeiro nele. Só depois repita no projeto de produção.
 
@@ -10,7 +12,7 @@ Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
 ## 1. Banco de dados (Supabase)
 1. Acesse supabase.com → seu projeto → **SQL Editor → New query**.
-2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (0100, 0200, 0300, 0400, 0500), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”.
+2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O último arquivo preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho.
 3. Em **Authentication → Users → Add user**, crie seu usuário (e-mail e senha forte).
 4. Copie o **User UID** criado e rode no SQL Editor (troque o UID):
    ```sql
@@ -36,12 +38,11 @@ Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 3. **Deploys → Trigger deploy**. Ao terminar, abra o site e o `/admin`.
 
 ## 3. Primeira configuração no painel (/admin)
-1. **Configurações**: WhatsApp comercial, e-mail, razão social e CNPJ (aparecem no contrato), chave PIX, beneficiário e cidade. Leia o QR de teste com o app do banco.
-2. **Contratos → Modelos**: cole o contrato oficial, revise na pré-visualização e clique **Aprovar**. Sem isso, o aceite fica bloqueado (por segurança).
-3. **Parceiros**: envie os logos oficiais da XGS e da Marte Track.
-4. **Catálogo**: envie imagens laterais com fundo transparente (WebP/PNG) dos modelos mais vendidos.
-5. **Preços e custos → Validação de margem**: confira se todas as ofertas estão “OK”.
-6. **Usuários**: convide comercial, financeiro e instaladores.
+1. **Configurações**: confira os dados já preenchidos (CNPJ, contatos e PIX CNPJ 60164077000129, Efí). Gere uma proposta de teste e leia o QR com o app do banco **sem pagar**: confirme o beneficiário e o valor.
+2. **Contratos → Modelos**: abra "Contrato oficial Rastrek — revisão 2026-12", resolva cada `[PENDENTE – REVISÃO]` (veja docs/CONTRATO_REVISAO.md), apague as marcações e clique **Aprovar**. Até lá, o aceite fica bloqueado.
+3. **Catálogo** (opcional): envie fotos autorizadas por categoria; sem elas, aparecem as ilustrações originais.
+4. **Preços e custos → Validação de margem**: confira se todas as ofertas estão “OK”.
+5. **Usuários**: convide comercial, financeiro e instaladores.
 
 ## Limites gratuitos e custos futuros
 | Serviço | Grátis | Quando pagar |
