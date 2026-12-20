@@ -57,7 +57,7 @@ jq -n --arg url "$URL" --arg anon "$ANON" --arg svc "$SERVICE" --arg salt "$(ope
   {key:"DEFAULT_TENANT_SLUG", value:"rastrek-oeste"}, {key:"VITE_SUPABASE_URL", value:$url}, {key:"VITE_SUPABASE_ANON_KEY", value:$anon},
   {key:"VITE_TENANT_SLUG", value:"rastrek-oeste"}, {key:"VITE_DEMO_MODE", value:"true"},
   {key:"VITE_ADMIN_EMAIL", value:$owner}, {key:"ADMIN_EMAIL", value:$owner}, {key:"BLOCK_CONTRACTING", value:"true"}
-] | map({key, is_secret:(.secret // false), scopes:(if .secret then ["functions","runtime"] else ["builds","functions","runtime"] end), values:[{value, context:"all"}]})' \
+] | map({key, is_secret:(.secret // false), values:[{value, context:"all"}]})' \
   > "$TMPENV"
 # Cria apenas as variáveis que ainda não existem (as já existentes são mantidas).
 EXIST=$(curl -fsS "${H[@]}" "$NF/accounts/$ACC/env?site_id=$SITE_ID" | jq -c '[.[].key]')
@@ -69,8 +69,10 @@ rm -f "$TMPENV"
 unset SERVICE KEYS
 
 echo "7/7 Build e deploy"
+# Proteção "Netlify team login" vem ligada em sites novos: desligada só neste site.
+curl -fsS "${H[@]}" -X PATCH "$NF/sites/$SITE_ID" -d '{"sso_login":false}' >/dev/null
 VITE_SUPABASE_URL="$URL" VITE_SUPABASE_ANON_KEY="$ANON" VITE_TENANT_SLUG=rastrek-oeste VITE_DEMO_MODE=true VITE_ADMIN_EMAIL="$OWNER_EMAIL" npm run build >/dev/null
-NODE_USE_ENV_PROXY=1 NETLIFY_AUTH_TOKEN="${NETLIFY_AUTH_TOKEN:-placeholder}" NETLIFY_SITE_ID="$SITE_ID" npx -y netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions >/dev/null
+NODE_USE_ENV_PROXY=1 NETLIFY_AUTH_TOKEN="${NETLIFY_AUTH_TOKEN:-placeholder}" npx -y netlify-cli deploy --prod --no-build --site "$(jq -r .name <<<"$SITE")" --dir dist --functions netlify/functions >/dev/null
 [ -n "${AUTH_PENDING:-}" ] && echo "PENDENTE: configuração de autenticação do Supabase (permissão auth_config_write)."
 echo "Proprietário automático: somente $OWNER_EMAIL (após confirmar o e-mail)."
 echo "Publicado: $SITE_URL  (painel: $SITE_URL/admin)  Supabase: https://supabase.com/dashboard/project/$REF"
