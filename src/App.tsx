@@ -14,12 +14,20 @@ const AdminApp = lazy(() => import('./admin/AdminApp'));
 
 const Loading = () => <div className="flex min-h-[60vh] items-center justify-center"><Spinner className="size-7" /></div>;
 
+const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
+const DemoBadge = () => (
+  <div role="status" className="pointer-events-none fixed bottom-4 left-4 z-[70] max-w-[70vw] rounded-full border border-gold-500/40 bg-black/85 px-3 py-1.5 text-[11px] font-semibold text-gold-300 shadow-lg backdrop-blur sm:text-xs">
+    Demonstração · contratação e pagamentos bloqueados
+  </div>
+);
+
 export default function App() {
   const loc = useLocation();
   useEffect(() => { if (!loc.pathname.startsWith('/admin')) captureAttribution(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!loc.hash) window.scrollTo(0, 0); }, [loc.pathname, loc.hash]);
   return (
     <ToastProvider>
+      {DEMO && <DemoBadge />}
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/admin/*" element={<AdminApp />} />

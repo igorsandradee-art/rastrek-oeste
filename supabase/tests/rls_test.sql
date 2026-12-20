@@ -17,6 +17,7 @@ end $$;
 grant execute on all functions in schema test to anon, authenticated;
 
 -- Usuários e tenants
+update public.bootstrap_state set owner_pending = false; -- testes criam seus próprios proprietários
 insert into auth.users(id, email) values
  ('00000000-0000-0000-0000-0000000000a1','owner.a@test'),('00000000-0000-0000-0000-0000000000a2','com.a@test'),
  ('00000000-0000-0000-0000-0000000000a3','fin.a@test'),('00000000-0000-0000-0000-0000000000a4','inst.a@test'),

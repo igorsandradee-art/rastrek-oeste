@@ -71,6 +71,14 @@ d('jornada completa do cliente', () => {
     expect(q.rows[0].token_hash).not.toContain(token);
   });
 
+  it('primeiro usuário criado vira proprietário (uma única vez)', async () => {
+    const r = await sb.pool.query(`select user_id, role from tenant_members m join tenants t on t.id = m.tenant_id where t.slug = 'rastrek-oeste' order by role`);
+    expect(r.rows.find((x: any) => x.user_id === OWNER)?.role).toBe('owner');
+    expect(r.rows.find((x: any) => x.user_id === FIN)?.role).toBe('financial');
+    expect((await sb.pool.query(`select 1 from platform_admins where user_id = $1`, [FIN])).rowCount).toBe(0);
+    expect((await sb.pool.query(`select owner_pending from bootstrap_state`)).rows[0].owner_pending).toBe(false);
+  });
+
   it('Marte Track/combo desativados não geram novas propostas', async () => {
     for (const partner_link of ['marte', 'combo']) {
       const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Teste Parceria', whatsapp: '(77) 98888-4321', city: 'Ibotirama', partner_link,

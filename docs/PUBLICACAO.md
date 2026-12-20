@@ -4,22 +4,19 @@ Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
 ## 0. Antes de tudo: backup e ambiente de teste
 
-> **Reaproveitar o Supabase e o Netlify da versão 2.0:** envie antes o ZIP da 2.0 e o backup do banco. Vou conferir conflitos de nomes de tabelas e preparar o mapeamento dos dados e usuários. Não rode estas migrações no banco da 2.0 sem essa conferência.
 1. No Supabase atual (versão 2.0), abra **Database → Backups** e baixe o backup mais recente (ou peça para eu gerar o `pg_dump`).
 2. Crie um **projeto Supabase novo só para teste** (gratuito). Faça tudo primeiro nele. Só depois repita no projeto de produção.
 
-> As migrações não apagam nada (`create ... if not exists`). Mesmo assim, se a versão 2.0 tiver tabelas com os mesmos nomes (ex.: `quotes`, `customers`), envie o ZIP da 2.0 antes de rodar em produção para eu ajustar o mapeamento e migrar os dados.
+> Sistema novo e independente: um projeto Supabase novo, sem relação com o sistema anterior.
+
+## Atalho automático
+Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente `rastrek-oeste` (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho. Depois faça apenas o passo 1.3 (criar seu usuário).
 
 ## 1. Banco de dados (Supabase)
 1. Acesse supabase.com → seu projeto → **SQL Editor → New query**.
-2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O último arquivo preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho.
-3. Em **Authentication → Users → Add user**, crie seu usuário (e-mail e senha forte).
-4. Copie o **User UID** criado e rode no SQL Editor (troque o UID):
-   ```sql
-   insert into public.platform_admins(user_id) values ('SEU-UID');
-   insert into public.tenant_members(tenant_id, user_id, role, email)
-   select id, 'SEU-UID', 'owner', 'seu@email.com' from public.tenants where slug = 'rastrek-oeste';
-   ```
+2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O arquivo 20261220…0100 preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho; o 0200 prepara o primeiro acesso do proprietário.
+3. Em **Authentication → Users → Add user → Create new user**, informe seu e-mail e uma senha forte e marque **Auto Confirm User**. **O primeiro usuário criado vira automaticamente o proprietário** (acesso total ao painel). Isso vale uma única vez.
+4. Em **Authentication → Sign In / Providers**, desligue **Allow new users to sign up**. A equipe entra só por convite feito no painel.
 5. Em **Authentication → URL Configuration**, coloque o endereço do site em *Site URL* e adicione `https://SEU-SITE/admin/definir-senha` em *Redirect URLs*.
 6. Em **Project Settings → API**, anote: *Project URL*, *anon public key* e *service_role key* (secreta).
 
@@ -35,6 +32,8 @@ Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
    | `SUPABASE_URL` | Project URL |
    | `SUPABASE_SERVICE_ROLE_KEY` | service_role key (**nunca** compartilhe) |
    | `RATE_LIMIT_SALT` | qualquer texto longo aleatório |
+   | `DEFAULT_TENANT_SLUG` | `rastrek-oeste` |
+   | `VITE_DEMO_MODE` | `true` (exibe o selo de demonstração) |
 3. **Deploys → Trigger deploy**. Ao terminar, abra o site e o `/admin`.
 
 ## 3. Primeira configuração no painel (/admin)
