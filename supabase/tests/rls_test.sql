@@ -17,7 +17,6 @@ end $$;
 grant execute on all functions in schema test to anon, authenticated;
 
 -- Usuários e tenants
-update public.bootstrap_state set owner_pending = false; -- testes criam seus próprios proprietários
 insert into auth.users(id, email) values
  ('00000000-0000-0000-0000-0000000000a1','owner.a@test'),('00000000-0000-0000-0000-0000000000a2','com.a@test'),
  ('00000000-0000-0000-0000-0000000000a3','fin.a@test'),('00000000-0000-0000-0000-0000000000a4','inst.a@test'),
@@ -138,3 +137,13 @@ select public.staff_approve_template((select id from public.contract_templates w
 select test.expect_error($$update public.contract_templates set body = 'alterado' where name = 'T2'$$, 'modelo aprovado é imutável');
 reset role;
 select test.expect_count($$select * from public.tenants where legal_name = 'Rastrek Oeste LTDA'$$, 1, 'proprietário edita razão social');
+
+-- ===== Proprietário automático: somente rastrekoeste@gmail.com, com e-mail confirmado =====
+insert into auth.users(id, email, email_confirmed_at) values ('00000000-0000-0000-0000-0000000000f1', 'intruso@test', now());
+select test.expect_count($$select * from public.tenant_members where user_id = '00000000-0000-0000-0000-0000000000f1'$$, 0, 'outro e-mail confirmado não vira membro');
+select test.expect_count($$select * from public.platform_admins where user_id = '00000000-0000-0000-0000-0000000000f1'$$, 0, 'outro e-mail confirmado não vira superadmin');
+insert into auth.users(id, email) values ('00000000-0000-0000-0000-0000000000f2', 'RastrekOeste@Gmail.com');
+select test.expect_count($$select * from public.tenant_members where user_id = '00000000-0000-0000-0000-0000000000f2'$$, 0, 'convite pendente (e-mail não confirmado) ainda não dá acesso');
+update auth.users set email_confirmed_at = now() where id = '00000000-0000-0000-0000-0000000000f2';
+select test.expect_count($$select * from public.tenant_members where user_id = '00000000-0000-0000-0000-0000000000f2' and role = 'owner' and active$$, 1, 'e-mail oficial confirmado vira proprietário');
+select test.expect_count($$select * from public.platform_admins where user_id = '00000000-0000-0000-0000-0000000000f2'$$, 1, 'e-mail oficial confirmado vira superadmin');

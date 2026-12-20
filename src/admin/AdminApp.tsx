@@ -92,19 +92,44 @@ function Login() {
 
 function SetPassword() {
   const toast = useToast(); const nav = useNavigate();
-  const [pw, setPw] = useState(''); const [busy, setBusy] = useState(false);
-  const save = async () => {
+  const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [busy, setBusy] = useState(false);
+  // O link do e-mail (convite ou "Esqueci minha senha") abre uma sessão temporária; sem ela, o link expirou.
+  const [linkState, setLinkState] = useState<'checking' | 'ok' | 'invalid'>('checking');
+  const [linkError, setLinkError] = useState('');
+  useEffect(() => {
+    const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const q = new URLSearchParams(location.search);
+    const err = h.get('error_description') || q.get('error_description');
+    if (err) { setLinkError(err.replace(/\+/g, ' ')); setLinkState('invalid'); return; }
+    let done = false;
+    const ok = () => { done = true; setLinkState('ok'); };
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => { if (s) ok(); });
+    supabase.auth.getSession().then(({ data: d }) => { if (d.session) ok(); });
+    const t = setTimeout(() => { if (!done) setLinkState('invalid'); }, 4000);
+    return () => { clearTimeout(t); data.subscription.unsubscribe(); };
+  }, []);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (pw.length < 10) return toast('error', 'Use pelo menos 10 caracteres.');
+    if (pw !== pw2) return toast('error', 'As senhas não conferem.');
     setBusy(true); const { error } = await supabase.auth.updateUser({ password: pw }); setBusy(false);
-    if (error) toast('error', error.message); else { toast('success', 'Senha definida!'); nav('/admin'); }
+    if (error) toast('error', error.message); else { toast('success', 'Senha definida!'); setPw(''); setPw2(''); nav('/admin'); }
   };
   return (
     <div className="flex min-h-screen items-center justify-center bg-ink-950 p-4">
-      <div className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-ink-900 p-8">
+      <form onSubmit={save} className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-ink-900 p-8">
         <Logo /><h1 className="text-xl font-bold">Definir nova senha</h1>
-        <Field label="Nova senha" hint="Mínimo de 10 caracteres."><Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
-        <Button className="w-full" loading={busy} onClick={save}>Salvar senha</Button>
-      </div>
+        {linkState === 'checking' && <div className="flex justify-center py-4"><Spinner /></div>}
+        {linkState === 'invalid' && <>
+          <Notice tone="error" title="Link inválido ou expirado">{linkError || 'Abra o link mais recente recebido por e-mail ou solicite um novo em "Esqueci minha senha".'}</Notice>
+          <Button type="button" className="w-full" onClick={() => nav('/admin')}>Ir para o login</Button>
+        </>}
+        {linkState === 'ok' && <>
+          <Field label="Nova senha" hint="Mínimo de 10 caracteres."><Input type="password" autoComplete="new-password" required value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+          <Field label="Confirme a nova senha"><Input type="password" autoComplete="new-password" required value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
+          <Button type="submit" className="w-full" loading={busy}>Salvar senha</Button>
+        </>}
+      </form>
     </div>
   );
 }
@@ -201,6 +226,7 @@ function Shell() {
         <div className="ml-auto flex items-center gap-2">
           {tenant.role !== 'installer' && tenant.role !== 'financial' && <Button size="sm" onClick={() => nav('/admin/orcamentos/novo')} icon={<Plus className="size-4" />}><span className="hidden sm:inline">Proposta manual</span></Button>}
           <Notifications />
+          <button onClick={() => supabase.auth.signOut()} className="focus-ring rounded-xl p-2.5 text-ink-200 hover:bg-white/5" aria-label="Sair" title="Sair"><LogOut className="size-5" /></button>
         </div>
       </header>
       <main className="mx-auto max-w-7xl p-4 sm:p-6">

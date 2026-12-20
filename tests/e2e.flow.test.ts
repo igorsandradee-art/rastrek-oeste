@@ -71,11 +71,19 @@ d('jornada completa do cliente', () => {
     expect(q.rows[0].token_hash).not.toContain(token);
   });
 
-  it('primeiro usuário criado vira proprietário (uma única vez)', async () => {
+  it('somente rastrekoeste@gmail.com, com e-mail confirmado, vira proprietário automaticamente', async () => {
     const r = await sb.pool.query(`select user_id, role from tenant_members m join tenants t on t.id = m.tenant_id where t.slug = 'rastrek-oeste' order by role`);
     expect(r.rows.find((x: any) => x.user_id === OWNER)?.role).toBe('owner');
     expect(r.rows.find((x: any) => x.user_id === FIN)?.role).toBe('financial');
-    expect((await sb.pool.query(`select 1 from platform_admins where user_id = $1`, [FIN])).rowCount).toBe(0);
+    expect((await sb.pool.query(`select 1 from platform_admins where user_id = any($1)`, [[OWNER, FIN]])).rowCount).toBe(0);
+    const OUTRO = '00000000-0000-0000-0000-00000000aa05'; const DONO = '00000000-0000-0000-0000-00000000aa06';
+    await sb.pool.query(`insert into auth.users(id,email,email_confirmed_at) values ($1,'qualquer@t',now()) on conflict do nothing`, [OUTRO]);
+    expect((await sb.pool.query(`select 1 from tenant_members where user_id = $1`, [OUTRO])).rowCount).toBe(0);
+    await sb.pool.query(`insert into auth.users(id,email) values ($1,'rastrekoeste@gmail.com') on conflict do nothing`, [DONO]);
+    expect((await sb.pool.query(`select 1 from tenant_members where user_id = $1`, [DONO])).rowCount).toBe(0); // convite ainda não aceito
+    await sb.pool.query(`update auth.users set email_confirmed_at = now() where id = $1`, [DONO]);
+    expect((await sb.pool.query(`select role from tenant_members where user_id = $1`, [DONO])).rows[0]?.role).toBe('owner');
+    expect((await sb.pool.query(`select 1 from platform_admins where user_id = $1`, [DONO])).rowCount).toBe(1);
     expect((await sb.pool.query(`select owner_pending from bootstrap_state`)).rows[0].owner_pending).toBe(false);
   });
 

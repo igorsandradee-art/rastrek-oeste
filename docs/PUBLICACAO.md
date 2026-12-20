@@ -3,12 +3,15 @@
 Tempo estimado: 30–40 minutos. Tudo no plano gratuito.
 
 ## Atalho automático
-Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente `rastrek-oeste` (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho. Depois faça apenas o passo 1.3 (criar seu usuário).
+Com os tokens do Supabase e do Netlify salvos como *Network secrets* do ambiente `rastrek-oeste` (hosts `api.supabase.com` e `api.netlify.com`), uma sessão do Claude roda `scripts/publicar.sh`, que faz os passos 1 e 2 sozinho em infraestrutura **nova** (projeto Supabase e site Netlify chamados `rastrek-oeste-3`; projetos/sites anteriores não são reutilizados nem alterados). Depois resta apenas o passo 1.3 (acesso do proprietário).
 
 ## 1. Banco de dados (Supabase)
 1. Acesse supabase.com → seu projeto → **SQL Editor → New query**.
-2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O arquivo 20261220…0100 preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho; o 0200 prepara o primeiro acesso do proprietário.
-3. Em **Authentication → Users → Add user → Create new user**, informe seu e-mail e uma senha forte e marque **Auto Confirm User**. **O primeiro usuário criado vira automaticamente o proprietário** (acesso total ao painel). Isso vale uma única vez.
+2. Abra cada arquivo da pasta `supabase/migrations/` **na ordem do nome** (20261219…0100 a 0500 e depois 20261220…0100), copie todo o conteúdo, cole e clique **Run**. Deve aparecer “Success”. O arquivo 20261220…0100 preenche CNPJ, PIX, contatos e custos, desativa a Marte Track e cadastra o contrato oficial em rascunho; o 0200 prepara o acesso automático do proprietário (somente `rastrekoeste@gmail.com`).
+3. Acesso do proprietário — **somente o e-mail `rastrekoeste@gmail.com` vira proprietário e superadmin automaticamente**, e só depois de o e-mail estar confirmado. Qualquer outro usuário criado no Supabase fica sem acesso até ser convidado no painel (**Usuários**). Duas formas:
+   - **Convite (recomendado):** em **Authentication → Users → Add user → Send invitation**, informe `rastrekoeste@gmail.com`. Abra o e-mail “You have been invited”, clique no link: ele abre `https://SEU-SITE/admin/definir-senha`, onde você cria a senha (mínimo 10 caracteres). Pronto: o acesso de proprietário é liberado.
+   - **Sem e-mail:** se o convite não chegar (o SMTP padrão do plano gratuito tem limite baixo de envios por hora e pode cair no spam), use **Add user → Create new user**, informe `rastrekoeste@gmail.com`, digite você mesmo uma senha forte e marque **Auto Confirm User**.
+   Para trocar a senha depois, use **Esqueci minha senha** na tela de login do `/admin`.
 4. Em **Authentication → Sign In / Providers**, desligue **Allow new users to sign up**. A equipe entra só por convite feito no painel.
 5. Em **Authentication → URL Configuration**, coloque o endereço do site em *Site URL* e adicione `https://SEU-SITE/admin/definir-senha` em *Redirect URLs*.
 6. Em **Project Settings → API**, anote: *Project URL*, *anon public key* e *service_role key* (secreta).
