@@ -184,14 +184,14 @@ export function Presentation({ onClose }: { onClose?: () => void }) {
       <div className="relative flex gap-1.5 px-4 sm:px-8" aria-hidden>
         {list.map((x, k) => <span key={x.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/10"><motion.span className="block h-full bg-gold-500" initial={false} animate={{ width: k <= i ? '100%' : '0%' }} transition={{ duration: 0.4 }} /></span>)}
       </div>
-      <main className="relative flex-1 overflow-y-auto">
+      <main className="relative flex-1 overflow-y-auto" tabIndex={0} aria-label="Apresentação">
         <AnimatePresence mode="wait" custom={dir}>
           <motion.section key={s.id} custom={dir} className="mx-auto max-w-4xl px-5 py-10 sm:px-8 sm:py-16"
             drag="x" dragConstraints={{ left: 0, right: 0 }} dragElastic={0.15} onDragEnd={(_, info) => { if (info.offset.x < -80) go(1); else if (info.offset.x > 80) go(-1); }}
             variants={{ enter: (d: number) => ({ x: d * 60, opacity: 0 }), center: { x: 0, opacity: 1 }, exit: (d: number) => ({ x: d * -60, opacity: 0 }) }}
             initial="enter" animate="center" exit="exit" transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}>
             <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">{s.eyebrow}</p>
-            <h2 className="mt-3 text-3xl font-bold leading-tight tracking-tight sm:text-5xl">{s.title}</h2>
+            <h1 className="mt-3 text-3xl font-bold leading-tight tracking-tight sm:text-5xl">{s.title}</h1>
             {s.body}
           </motion.section>
         </AnimatePresence>

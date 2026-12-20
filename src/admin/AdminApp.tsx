@@ -73,11 +73,11 @@ function Login() {
     if (!isAdminEmail(email)) { toast('error', 'Acesso restrito ao e-mail do proprietário.'); setBusy(false); return; }
     if (mode === 'login') {
       const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: pw });
-      if (error) toast('error', /confirm/i.test(error.message) ? 'E-mail ainda não confirmado. Use o link recebido por e-mail.' : 'E-mail ou senha inválidos.');
+      if (error) toast('error', /rate limit|too many/i.test(error.message) ? 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' : /confirm/i.test(error.message) ? 'E-mail ainda não confirmado. Use o link recebido por e-mail.' : 'E-mail ou senha inválidos.');
       else if (!isAdminEmail(data.user?.email)) { await supabase.auth.signOut(); toast('error', 'Acesso restrito ao e-mail do proprietário.'); }
     } else {
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/admin/definir-senha` });
-      toast(error ? 'error' : 'success', error ? error.message : 'Se o e-mail estiver cadastrado, você receberá o link de redefinição.');
+      toast(error ? 'error' : 'success', error ? (/rate limit|too many/i.test(error.message) ? 'Limite de envio de e-mails atingido. Aguarde cerca de 1 hora e tente novamente.' : 'Não foi possível enviar o link agora. Tente novamente mais tarde.') : 'Se o e-mail estiver cadastrado, você receberá o link de redefinição.');
     }
     setBusy(false);
   };
@@ -85,7 +85,7 @@ function Login() {
     <div className="flex min-h-screen items-center justify-center bg-ink-950 p-4">
       <motion.form onSubmit={submit} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-ink-900 p-8">
         <Logo />
-        <div><h1 className="text-xl font-bold">Área administrativa</h1><p className="text-xs text-ink-400">Acesso exclusivo do proprietário.</p><p className="text-sm text-ink-300">{mode === 'login' ? 'Entre com seu e-mail e senha.' : 'Informe seu e-mail para redefinir a senha.'}</p></div>
+        <div><h1 className="text-xl font-bold">Área administrativa</h1><p className="text-xs text-ink-300">Acesso exclusivo do proprietário.</p><p className="text-sm text-ink-300">{mode === 'login' ? 'Entre com seu e-mail e senha.' : 'Informe seu e-mail para redefinir a senha.'}</p></div>
         {!supabaseConfigured && <Notice tone="error">Supabase não configurado (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).</Notice>}
         <Field label="E-mail"><Input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
         {mode === 'login' && <Field label="Senha"><Input type="password" autoComplete="current-password" required value={pw} onChange={(e) => setPw(e.target.value)} /></Field>}

@@ -13,7 +13,7 @@ export default function Privacy() {
           <div className="mt-6 space-y-4 leading-relaxed">
             <p>Os dados informados no simulador (nome, empresa, WhatsApp, cidade, e-mail opcional e informações dos veículos) são utilizados para elaborar a proposta, entrar em contato sobre ela e, em caso de contratação, para emissão do contrato, pagamento e instalação.</p>
             <p>O acesso à proposta é feito por link individual. Dados sensíveis da contratação exigem confirmação de identidade. Comprovantes de pagamento ficam em armazenamento privado.</p>
-            <p>Você pode solicitar acesso, correção ou exclusão dos seus dados, observadas as obrigações legais de guarda de registros contratuais e financeiros{c?.email ? <>, pelo e-mail <a className="text-gold-400" href={`mailto:${c.email}`}>{c.email}</a></> : ''}{c?.whatsapp ? ' ou pelo WhatsApp' : ''}.</p>
+            <p>Você pode solicitar acesso, correção ou exclusão dos seus dados, observadas as obrigações legais de guarda de registros contratuais e financeiros{c?.email ? <>, pelo e-mail <a className="text-gold-400 underline" href={`mailto:${c.email}`}>{c.email}</a></> : ''}{c?.whatsapp ? ' ou pelo WhatsApp' : ''}.</p>
           </div>
         )}
       </main>

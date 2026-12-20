@@ -80,7 +80,7 @@ export function PublicFooter({ company }: { company?: { name: string; slogan: st
           {company?.email && <a className="block hover:text-white" href={`mailto:${company.email}`}>{company.email}</a>}
           {company?.instagram && <a className="block hover:text-white" href={`https://instagram.com/${company.instagram.replace('@', '')}`} target="_blank" rel="noopener noreferrer">Instagram @{company.instagram.replace('@', '')}</a>}
           {company?.city && <p>{company.address ? `${company.address} — ` : ''}{company.city}{company.state ? `-${company.state}` : ''}</p>}
-          {company?.document && <p className="text-xs text-ink-500">{company.legal_name ? `${company.legal_name} · ` : ''}CNPJ {company.document.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}</p>}
+          {company?.document && <p className="text-xs text-ink-300">{company.legal_name ? `${company.legal_name} · ` : ''}CNPJ {company.document.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')}</p>}
         </div>
         <div className="space-y-2 text-sm text-ink-300">
           <p className="font-semibold text-white">Links</p>
@@ -91,7 +91,7 @@ export function PublicFooter({ company }: { company?: { name: string; slogan: st
           <Link to="/admin" className="block hover:text-white">Área administrativa</Link>
         </div>
       </div>
-      <p className="pb-8 text-center text-xs text-ink-500">© {new Date().getFullYear()} {company?.name ?? 'Rastrek Oeste'}. Todos os direitos reservados.</p>
+      <p className="pb-8 text-center text-xs text-ink-300">© {new Date().getFullYear()} {company?.name ?? 'Rastrek Oeste'}. Todos os direitos reservados.</p>
     </footer>
   );
 }

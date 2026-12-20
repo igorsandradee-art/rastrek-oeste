@@ -172,7 +172,7 @@ export default function Landing() {
               <span className="flex items-center gap-1.5"><ShieldCheck className="size-4 text-gold-400" /> Sem taxa anual</span>
               <span className="flex items-center gap-1.5"><Smartphone className="size-4 text-gold-400" /> App 24h</span>
             </div>
-            {minMonthly != null && <p className="mt-2 text-xs text-ink-500">*Menor mensalidade da tabela vigente, conforme categoria, parceria e prazo. Simule para ver o seu valor.</p>}
+            {minMonthly != null && <p className="mt-2 text-xs text-ink-300">*Menor mensalidade da tabela vigente, conforme categoria, parceria e prazo. Simule para ver o seu valor.</p>}
           </div>
           <HeroVisual />
         </div>

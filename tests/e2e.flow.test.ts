@@ -15,7 +15,7 @@ let sb: ReturnType<typeof pgSupabase>;
 let ip = 10;
 const call = async (path: string, init: { method?: string; body?: any; headers?: Record<string, string>; ip?: string } = {}) => {
   const res = await handler(new Request(`http://localhost/api/${path}`, { method: init.method ?? (init.body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(init.headers ?? {}) }, body: init.body ? JSON.stringify(init.body) : undefined }), { ip: init.ip ?? `10.0.0.${ip}` } as any);
-  return { status: res.status, json: await res.json() as any };
+  return { status: res.status, json: await res.json() as any, headers: res.headers };
 };
 const asUser = async (uid: string, sql: string, params: any[] = []) => {
   const c = await sb.pool.connect();
@@ -37,6 +37,8 @@ d('jornada completa do cliente', () => {
   it('config pública não expõe custos nem preços de parceiros', async () => {
     const r = await call('config');
     expect(r.status).toBe(200);
+    // cache do CDN separado por empresa (x-tenant), evitando servir dados de outro tenant
+    expect(r.headers.get('netlify-vary')).toContain('header=x-tenant');
     cfg = r.json;
     const s = JSON.stringify(cfg);
     expect(s).not.toMatch(/price_cents|equipment_cents|op_monthly|min_margin|pix_key/);

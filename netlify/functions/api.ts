@@ -45,7 +45,7 @@ async function publicConfig(req: Request) {
     fromPrices: Object.values(from).map((f: any) => ({ ...f, conventional_monthly: Number.isFinite(f.conventional_monthly) ? f.conventional_monthly : null })),
     benefits: benefits.data ?? [], campaign, faqs: faqs.data ?? [],
     partners: ((partners.data ?? []) as any[]).map((p) => ({ ...p, offers: ((offers.data ?? []) as any[]).filter((o) => o.partner_id === p.id).map((o) => ({ id: o.id, name: o.name })) })),
-  }, 200, { 'cache-control': 'public, max-age=60' });
+  }, 200, { 'cache-control': 'public, max-age=60', vary: 'x-tenant', 'netlify-vary': 'query,header=x-tenant' });
 }
 
 // ---------- Admin (JWT do Supabase + perfil no tenant) ----------
