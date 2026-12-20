@@ -6,8 +6,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 NAME="${SITE_NAME:-rastrek-oeste}"; REGION="${SB_REGION:-sa-east-1}"
 SB=https://api.supabase.com/v1; NF=https://api.netlify.com/api/v1
-H=(-H "Authorization: Bearer placeholder" -H "Content-Type: application/json")   # o proxy substitui pelo token real
-sb() { curl -fsS "${H[@]}" "$@"; }
+# Tokens: variáveis SUPABASE_ACCESS_TOKEN / NETLIFY_AUTH_TOKEN, ou "Network secrets" (o proxy substitui o placeholder).
+SBH=(-H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN:-placeholder}" -H "Content-Type: application/json")
+H=(-H "Authorization: Bearer ${NETLIFY_AUTH_TOKEN:-placeholder}" -H "Content-Type: application/json")
+sb() { curl -fsS "${SBH[@]}" "$@"; }
 
 echo "1/7 Supabase: organização"
 ORG=$(sb "$SB/organizations" | jq -r '.[0].id')
@@ -46,5 +48,5 @@ unset SERVICE KEYS
 
 echo "7/7 Build e deploy"
 VITE_SUPABASE_URL="$URL" VITE_SUPABASE_ANON_KEY="$ANON" VITE_TENANT_SLUG=rastrek-oeste VITE_DEMO_MODE=true npm run build >/dev/null
-NETLIFY_AUTH_TOKEN=placeholder NETLIFY_SITE_ID="$SITE_ID" npx -y netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions >/dev/null
+NETLIFY_AUTH_TOKEN="${NETLIFY_AUTH_TOKEN:-placeholder}" NETLIFY_SITE_ID="$SITE_ID" npx -y netlify-cli deploy --prod --no-build --dir dist --functions netlify/functions >/dev/null
 echo "Publicado: $SITE_URL  (painel: $SITE_URL/admin)  Supabase: https://supabase.com/dashboard/project/$REF"
