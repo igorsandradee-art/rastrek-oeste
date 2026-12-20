@@ -98,7 +98,7 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
       </div>
       {customCats.length > 0 && (
         <p className="mt-8 text-center text-sm text-ink-300">
-          {customCats.map((c) => c.name).join(', ')}: <Link to="/simular" className="text-gold-400 underline-offset-4 hover:underline">orçamento personalizado</Link>.
+          {customCats.map((c) => c.name).join(', ')}: <Link to="/simular" className="text-gold-400 underline underline-offset-4">orçamento personalizado</Link>.
         </p>
       )}
     </section>
@@ -255,7 +255,7 @@ export default function Landing() {
                 <Silhouette kind={k} className="w-full" />
               </motion.div>
             ))}
-            <p className="col-span-2 text-right text-[10px] uppercase tracking-wide text-ink-500">Imagens ilustrativas</p>
+            <p className="col-span-2 text-right text-[10px] uppercase tracking-wide text-ink-300">Imagens ilustrativas</p>
           </div>
         </motion.div>
       </section>

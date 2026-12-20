@@ -50,7 +50,7 @@ export default function Institutional() {
               <div key={c.id} className="rounded-2xl bg-ink-900 p-4 text-center"><Silhouette kind={(c.kind as any) ?? 'car'} className="mx-auto h-14 w-full" /><p className="mt-2 text-sm">{c.name}</p></div>
             ))}
           </div>
-          <p className="mt-2 text-right text-[10px] uppercase tracking-wide text-ink-500">Imagens ilustrativas</p>
+          <p className="mt-2 text-right text-[10px] uppercase tracking-wide text-ink-300">Imagens ilustrativas</p>
         </section>
 
         <section className="mt-16">
