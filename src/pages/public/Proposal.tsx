@@ -165,7 +165,7 @@ export default function ProposalPage() {
           )}
           {mainVehicle && <VehicleStage key={view + mainVehicle.name} vehicle={mainVehicle} mode={view} />}
           {items.length > 1 || totalVehicles > 1 ? (
-            <div className="mt-5"><FleetComposition items={items.map((i) => ({ image_url: i.image_url, kind: i.kind, name: [i.brand_name, i.model_name].filter(Boolean).join(' ') || i.category_name, quantity: i.quantity }))} /></div>
+            <div className="mt-5"><FleetComposition items={items.map((i) => ({ image_url: i.image_url, kind: i.kind, name: [i.brand_name, i.model_name].filter(Boolean).join(' ') || i.category_name, quantity: i.quantity, illustrative: (i as any).is_generic_image !== false }))} /></div>
           ) : null}
         </Card>
 

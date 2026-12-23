@@ -154,7 +154,13 @@ export default function QuoteDetail() {
                   </tr>); })}
               </tbody>
             </table>
-            {snap && <p className="mt-2 text-xs text-ink-500">Dados financeiros internos (visíveis somente para proprietário/financeiro). Calculados em {fmtDate(fin.snapshot.computedAt, true)} com os custos vigentes.</p>}
+            {snap && (['essencial', 'premium'] as const).filter((t) => snap.tiers?.[t]?.internal?.status === 'approval').map((t) => (
+              <div key={t} className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">
+                <span>Plano {t === 'premium' ? 'Premium' : 'Essencial'}: margem de {fmtPct(snap.tiers[t].internal.marginBp)} — entre a mínima e a saudável, requer aprovação administrativa.</span>
+                {q.margin_override ? <span className="font-semibold text-emerald-300">Aprovado</span>
+                  : can('owner') && <Button size="sm" loading={busy === 'staff_approve_margin'} onClick={() => confirm('Aprovar esta margem para contratação?') && rpc('staff_approve_margin', { p_quote: q.id, p_tier: t }, 'Margem aprovada')}>Aprovar margem</Button>}
+              </div>))}
+            {snap && <p className="mt-2 text-xs text-ink-300">Dados financeiros internos (visíveis somente para proprietário/financeiro). Calculados em {fmtDate(fin.snapshot.computedAt, true)} com os custos vigentes.</p>}
           </Card>
         </div>
 

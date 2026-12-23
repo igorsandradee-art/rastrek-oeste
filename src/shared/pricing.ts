@@ -19,7 +19,12 @@ export interface Costs {
   op_monthly_essencial_cents: number; op_monthly_premium_cents: number;
   tax_bp: number; commission_bp: number; reserve_bp: number; other_per_vehicle_cents: number;
   franchise_monthly_cents: number; chip_unit_monthly_cents: number; chip_count: number; other_fixed_monthly_cents: number;
+  /** Opcionais (editáveis no painel). */
+  maintenance_monthly_cents?: number; default_bp?: number; franchise_included_chips?: number; franchise_extra_chip_cents?: number;
+  extra_fixed_monthly_cents?: number; capital_available_cents?: number;
 }
+/** Tabela progressiva por quantidade da categoria (ex.: caminhões). Valores unitários, condição convencional. */
+export interface VolumeTier { category_id: string; min_qty: number; max_qty: number | null; adhesion_cents: number; monthly_cents: number; active: boolean }
 export interface CategoryCost {
   category_id: string; equipment_cents: number | null; installation_cents: number | null;
   op_monthly_essencial_cents: number | null; op_monthly_premium_cents: number | null;
@@ -42,7 +47,14 @@ export interface PricingConfig {
   minMarginCents: number;
   maxVehiclesAuto: number;
   allowedTerms: number[];
+  volumeTiers?: VolumeTier[];
+  /** Prazos permitidos na modalidade convencional (padrão: todos os allowedTerms). */
+  conventionalTerms?: number[];
+  /** Margem ≥ saudável: automática; entre mínima e saudável: aprovação administrativa; abaixo da mínima: bloqueada. */
+  marginHealthyBp?: number;
+  marginMinBp?: number;
 }
+export type MarginStatus = 'healthy' | 'approval' | 'blocked';
 export interface QuoteItemInput { key: string; category_id: string; quantity: number }
 export interface ManualOverride { key: string; tier: Tier; adhesion_cents?: number; monthly_cents?: number }
 export interface QuoteInput {
@@ -52,7 +64,9 @@ export interface QuoteInput {
 
 export interface LineInternal {
   unitCostUpfront: number; unitRecurringMonthly: number; unitPctCosts: number;
-  unitResult: number; result: number; marginBp: number; paybackMonths: number | null; ok: boolean;
+  unitResult: number; result: number; marginBp: number; paybackMonths: number | null; ok: boolean; status: MarginStatus;
+  /** Capital necessário por unidade: custos iniciais + custo recorrente do 1º mês (gratuito). */
+  unitCapital: number;
 }
 export interface Line {
   key: string; category_id: string; category_name: string; quantity: number; appliedTier: Tier;
@@ -70,7 +84,7 @@ export interface TierResult {
   monthlySavings: number; contractSavings: number;
   contractTotal: number;      // adesão + mensalidade × (prazo − 1)
   convContractTotal: number;
-  internal: { result: number; investment: number; marginBp: number; ok: boolean; paybackMonths: number | null; mrr: number };
+  internal: { result: number; investment: number; capital: number; marginBp: number; ok: boolean; status: MarginStatus; approvalRequired: boolean; paybackMonths: number | null; mrr: number };
 }
 export interface QuoteResult {
   term: number; channel: Channel; totalVehicles: number; autoVehicles: number;
@@ -129,7 +143,11 @@ function unitCosts(cfg: PricingConfig, category_id: string, tier: Tier) {
   const installation = cc?.installation_cents ?? c.installation_cents;
   const opEss = cc?.op_monthly_essencial_cents ?? c.op_monthly_essencial_cents;
   const opPrem = cc?.op_monthly_premium_cents ?? c.op_monthly_premium_cents;
-  const recurring = tier === 'premium' ? opPrem + (c.premium_op_includes_tow ? 0 : c.tow_monthly_cents) : opEss;
+  // Provisão nunca abaixo do custo real por unidade (chip + rateio de fixos + manutenção).
+  const real = realUnitMonthly(c);
+  const ess = Math.max(opEss, real);
+  const prem = Math.max(opPrem, real + (c.premium_op_includes_tow ? c.tow_monthly_cents : 0));
+  const recurring = tier === 'premium' ? prem + (c.premium_op_includes_tow ? 0 : c.tow_monthly_cents) : ess;
   return { upfront: equipment + installation + c.freight_cents + c.blocker_cents + c.other_per_vehicle_cents, recurring };
 }
 
@@ -137,7 +155,7 @@ function unitCosts(cfg: PricingConfig, category_id: string, tier: Tier) {
 export function unitContractResult(cfg: PricingConfig, category_id: string, tier: Tier, adhesion: number, monthly: number, term: number) {
   const { upfront, recurring } = unitCosts(cfg, category_id, tier);
   const revenue = adhesion + monthly * (term - 1);
-  const pctBp = cfg.costs.tax_bp + cfg.costs.commission_bp + cfg.costs.reserve_bp;
+  const pctBp = cfg.costs.tax_bp + cfg.costs.commission_bp + cfg.costs.reserve_bp + (cfg.costs.default_bp ?? 0);
   const pctCosts = pctOf(revenue, pctBp);
   const result = revenue - upfront - recurring * term - pctCosts;
   // Payback: meses até o fluxo acumulado cobrir o investimento (mês 1 grátis)
@@ -150,6 +168,56 @@ export function unitContractResult(cfg: PricingConfig, category_id: string, tier
   return { upfront, recurring, pctCosts, revenue, result, payback };
 }
 
+/** Custo real mensal por unidade: chip + rateio de franquia (progressiva) e fixos pela base de chips + manutenção. */
+export function realUnitMonthly(c: Costs) {
+  const fixed = franchiseTotal(c) + c.other_fixed_monthly_cents + (c.extra_fixed_monthly_cents ?? 0);
+  return roundCents(c.chip_unit_monthly_cents + (c.chip_count > 0 ? fixed / c.chip_count : 0) + (c.maintenance_monthly_cents ?? 0));
+}
+export function franchiseTotal(c: Costs) {
+  const inc = c.franchise_included_chips ?? 0;
+  return c.franchise_monthly_cents + (inc > 0 ? Math.max(0, c.chip_count - inc) * (c.franchise_extra_chip_cents ?? 0) : 0);
+}
+export function marginStatus(cfg: PricingConfig, result: number, revenue: number): { ok: boolean; status: MarginStatus } {
+  const bp = revenue > 0 ? (result / revenue) * 10000 : -Infinity;
+  const min = cfg.marginMinBp ?? 0, healthy = cfg.marginHealthyBp ?? 0;
+  const blocked = result <= 0 || result < cfg.minMarginCents || bp < min;
+  const status: MarginStatus = blocked ? 'blocked' : bp < healthy ? 'approval' : 'healthy';
+  return { ok: !blocked, status };
+}
+export function volumeTierFor(cfg: PricingConfig, category_id: string, qty: number) {
+  return (cfg.volumeTiers ?? []).find((v) => v.active && v.category_id === category_id && qty >= v.min_qty && (v.max_qty == null || qty <= v.max_qty)) ?? null;
+}
+type UnitPrice = { adhesion_cents: number; monthly_cents: number };
+/**
+ * Preço unitário da linha. Com tabela progressiva, ela é a condição convencional; parceiros (XGS) recebem
+ * a MELHOR condição elegível (menor mensalidade) entre o preço do parceiro e a faixa — nunca a soma de descontos.
+ * Se o total do contrato diminuir ao aumentar a quantidade, a faixa é mantida e a proposta vai para análise manual.
+ */
+export function resolveUnitPrice(cfg: PricingConfig, category_id: string, tier: Tier, channel: Channel, term: number, qty: number):
+  { p: UnitPrice; conv: UnitPrice; manual: boolean } | null {
+  const convTerms = cfg.conventionalTerms?.length ? cfg.conventionalTerms : cfg.allowedTerms;
+  const rule = findPrice(cfg, category_id, tier, channel, term);
+  const convRule = findPrice(cfg, category_id, tier, 'conventional', term) ?? convTerms.map((t) => findPrice(cfg, category_id, tier, 'conventional', t)).find(Boolean);
+  const at = (q: number) => {
+    const vt = tier === 'essencial' ? volumeTierFor(cfg, category_id, q) : null;
+    const conv: UnitPrice | undefined = vt ? { adhesion_cents: vt.adhesion_cents, monthly_cents: vt.monthly_cents } : convRule;
+    let p: UnitPrice | undefined;
+    if (channel === 'conventional') p = vt ? conv : rule;
+    else if (vt) p = rule && rule.monthly_cents < vt.monthly_cents ? { adhesion_cents: vt.adhesion_cents, monthly_cents: rule.monthly_cents } : conv;
+    else p = rule;
+    return { p, conv, vt };
+  };
+  const cur = at(qty);
+  if (!cur.p || !cur.conv) return null;
+  let manual = false;
+  if (cur.vt && qty > 1) {
+    const prev = at(qty - 1);
+    const tot = (u: UnitPrice, q: number) => (u.adhesion_cents + u.monthly_cents * (term - 1)) * q;
+    if (prev.p && tot(cur.p, qty) < tot(prev.p, qty - 1)) manual = true;
+  }
+  return { p: cur.p, conv: cur.conv, manual };
+}
+
 export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
   const now = input.now ?? new Date();
   const term = input.term;
@@ -159,7 +227,11 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
   const totalVehicles = input.items.reduce((s, i) => s + i.quantity, 0);
   const autoVehicles = autoItems.reduce((s, i) => s + i.quantity, 0);
   const fleetCustom = fleetRequiresCustom(cfg, totalVehicles, now);
-  const termValid = cfg.allowedTerms.includes(term);
+  const convTerms = cfg.conventionalTerms?.length ? cfg.conventionalTerms : cfg.allowedTerms;
+  const termOk = (t: number) => cfg.allowedTerms.includes(t) && (input.channel !== 'conventional' || convTerms.includes(t));
+  const termValid = termOk(term);
+  const catQty = new Map<string, number>();
+  for (const i of autoItems) catQty.set(i.category_id, (catQty.get(i.category_id) ?? 0) + i.quantity);
 
   const build = (tier: Tier, termX: number): TierResult => {
     const lines: Line[] = [];
@@ -173,9 +245,10 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
     for (const it of autoItems) {
       const cat = cats.get(it.category_id)!;
       const appliedTier: Tier = tier === 'premium' && cat.premium_enabled ? 'premium' : 'essencial';
-      const p = findPrice(cfg, it.category_id, appliedTier, input.channel, termX);
-      const conv = findPrice(cfg, it.category_id, appliedTier, 'conventional', termX);
-      if (!p || !conv) { reason = reason ?? 'no_price'; continue; }
+      const res = resolveUnitPrice(cfg, it.category_id, appliedTier, input.channel, termX, catQty.get(it.category_id) ?? it.quantity);
+      if (!res) { reason = reason ?? 'no_price'; continue; }
+      if (res.manual) reason = reason ?? 'fleet_custom';
+      const { p, conv } = res;
       const d = pickDiscounts(cfg, autoVehicles, it.category_id, input.channel, termX, now);
       const manualBp = Math.min(cfg.maxDiscountBp, Math.max(0, input.manualDiscountBp ?? 0));
       const mBp = Math.min(cfg.maxDiscountBp, d.monthlyBp + manualBp);
@@ -196,7 +269,8 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
           unitCostUpfront: r.upfront, unitRecurringMonthly: r.recurring, unitPctCosts: r.pctCosts,
           unitResult: r.result, result: r.result * it.quantity,
           marginBp: revenue > 0 ? Math.round((r.result / revenue) * 10000) : 0,
-          paybackMonths: r.payback, ok: r.result >= cfg.minMarginCents,
+          paybackMonths: r.payback, unitCapital: r.upfront + r.recurring,
+          ...marginStatus(cfg, r.result, revenue),
         },
       });
     }
@@ -209,14 +283,17 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
     const result = sum((l) => l.internal.result);
     const revenue = contractTotal;
     const investment = sum((l) => l.internal.unitCostUpfront * l.quantity);
+    const capital = sum((l) => l.internal.unitCapital * l.quantity);
+    const status: MarginStatus = !lines.length || lines.some((l) => l.internal.status === 'blocked') ? 'blocked'
+      : lines.some((l) => l.internal.status === 'approval') ? 'approval' : 'healthy';
     const paybacks = lines.map((l) => l.internal.paybackMonths);
     return {
       tier, available: !reason, reason, lines, adhesion, monthly, convAdhesion, convMonthly,
       monthlySavings: convMonthly - monthly, contractSavings: convContractTotal - contractTotal,
       contractTotal, convContractTotal,
       internal: {
-        result, investment, marginBp: revenue > 0 ? Math.round((result / revenue) * 10000) : 0,
-        ok: lines.length > 0 && lines.every((l) => l.internal.ok),
+        result, investment, capital, marginBp: revenue > 0 ? Math.round((result / revenue) * 10000) : 0,
+        ok: lines.length > 0 && lines.every((l) => l.internal.ok), status, approvalRequired: status === 'approval',
         paybackMonths: paybacks.some((p) => p == null) ? null : Math.max(0, ...(paybacks as number[])),
         mrr: monthly,
       },
@@ -227,7 +304,7 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
   const alternativeTerms: number[] = [];
   const blocked = TIERS.filter((t) => tiers[t].reason === 'below_margin' || tiers[t].reason === 'invalid_term');
   if (blocked.length) {
-    for (const alt of cfg.allowedTerms) if (alt !== term && blocked.some((t) => build(t, alt).available)) alternativeTerms.push(alt);
+    for (const alt of cfg.allowedTerms) if (alt !== term && termOk(alt) && blocked.some((t) => build(t, alt).available)) alternativeTerms.push(alt);
   }
   return { term, channel: input.channel, totalVehicles, autoVehicles, customItemKeys, tiers, alternativeTerms };
 }
@@ -259,6 +336,6 @@ export function channelFor(partner: 'none' | 'xgs' | 'marte' | 'combo'): Channel
 
 /** Custo recorrente fixo conhecido (franquia + chips) e custo por unidade na base atual. */
 export function fixedRecurring(c: Costs) {
-  const total = c.franchise_monthly_cents + c.chip_unit_monthly_cents * c.chip_count + c.other_fixed_monthly_cents;
+  const total = franchiseTotal(c) + c.chip_unit_monthly_cents * c.chip_count + c.other_fixed_monthly_cents + (c.extra_fixed_monthly_cents ?? 0);
   return { total, perUnit: c.chip_count > 0 ? roundCents(total / c.chip_count) : 0 };
 }

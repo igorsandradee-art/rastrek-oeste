@@ -3,7 +3,7 @@ import { MapPin } from 'lucide-react';
 import { VehicleImage, normalizeKind, Silhouette } from './VehicleArt';
 import { cx } from '../ui';
 
-export interface StageVehicle { image_url: string | null; kind: string; name: string; quantity?: number }
+export interface StageVehicle { image_url: string | null; kind: string; name: string; quantity?: number; illustrative?: boolean }
 
 function Road({ moving }: { moving: boolean }) {
   return (
@@ -80,7 +80,7 @@ export function FleetComposition({ items }: { items: StageVehicle[] }) {
       {items.map((v, i) => (
         <motion.div key={i} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 * i }}
           className="relative rounded-2xl border border-white/5 bg-ink-850 p-3">
-          <VehicleImage src={v.image_url} kind={normalizeKind(v.kind)} alt={v.name} className="h-20 w-full" />
+          <VehicleImage src={v.image_url} illustrative={v.illustrative} kind={normalizeKind(v.kind)} alt={v.name} className="h-20 w-full" />
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="truncate text-xs text-ink-200">{v.name}</p>
             <span className="rounded-full bg-gold-500 px-2 py-0.5 text-xs font-bold text-black">×{v.quantity ?? 1}</span>

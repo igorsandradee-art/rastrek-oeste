@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Handshake, BadgeCheck, Wallet, Wrench, Car, TrendingUp, PiggyBank, Clock } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { Card, Spinner, Segmented } from '@/components/ui';
+import { Card, Spinner, Segmented, Notice } from '@/components/ui';
 import { fmtBRL, fmtPct } from '@/shared/money';
 import { PageHeader, Stat } from '../components';
 import { useAdmin, useData } from '../ctx';
@@ -64,16 +64,28 @@ export default function Dashboard() {
       supabase.from('partner_validations').select('id', { count: 'exact', head: true }).eq('tenant_id', t).eq('status', 'pending'),
       supabase.from('payments').select('id', { count: 'exact', head: true }).eq('tenant_id', t).in('status', ['proof_received', 'in_review']),
       supabase.from('installations').select('id,status').eq('tenant_id', t).in('status', ['to_schedule', 'scheduled']),
-      supabase.from('payments').select('amount_cents,status,approved_at').eq('tenant_id', t).limit(20000),
+      supabase.from('payments').select('amount_cents,status,approved_at,due_date').eq('tenant_id', t).limit(20000),
       supabase.from('quotes').select('id,monthly_total_cents,selected_tier').eq('tenant_id', t).eq('client_status', 'active').limit(10000),
     ]);
-    let investment = 0, result = 0;
+    let investment = 0, result = 0, capitalAvail = 0, unitInvest = 0;
+    if (can('owner', 'financial')) {
+      const c = (await supabase.from('tenant_costs').select('capital_available_cents,equipment_cents,installation_cents,other_per_vehicle_cents').eq('tenant_id', t).maybeSingle()).data as any;
+      if (c) { capitalAvail = Number(c.capital_available_cents ?? 0); unitInvest = Number(c.equipment_cents) + Number(c.installation_cents) + Number(c.other_per_vehicle_cents ?? 0); }
+    }
     if (can('owner', 'financial') && actQ.data?.length) {
       const fin = await supabase.from('quote_financials').select('quote_id,snapshot').in('quote_id', actQ.data.map((q: any) => q.id));
       for (const f of fin.data ?? []) { const q: any = actQ.data.find((x: any) => x.id === f.quote_id); const tr = (f as any).snapshot?.result?.tiers?.[q?.selected_tier ?? 'essencial']; investment += tr?.internal?.investment ?? 0; result += tr?.internal?.result ?? 0; }
     }
     const p = (pays.data ?? []) as any[];
+    const today = new Date().toISOString().slice(0, 10), in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    const open = p.filter((x) => ['awaiting', 'rejected'].includes(x.status));
+    const overdue = open.filter((x) => x.due_date && x.due_date < today);
+    const pendingInst = (inst.data ?? []).length;
     return { data: {
+      overdueCount: overdue.length, overdueAmount: overdue.reduce((s, x) => s + Number(x.amount_cents), 0),
+      dueSoon: open.filter((x) => x.due_date && x.due_date >= today && x.due_date <= in7).length,
+      defaultRateBp: p.length ? Math.round((overdue.length / Math.max(1, p.filter((x) => x.due_date && x.due_date < today).length)) * 10000) : 0,
+      capitalNeeded: pendingInst * unitInvest, capitalAvail,
       activeVehicles: active.count ?? 0, pendingValidations: pv.count ?? 0, proofs: proofs.count ?? 0,
       toSchedule: (inst.data ?? []).filter((i: any) => i.status === 'to_schedule').length, scheduled: (inst.data ?? []).filter((i: any) => i.status === 'scheduled').length,
       received: p.filter((x) => x.status === 'approved').reduce((s, x) => s + Number(x.amount_cents), 0),
@@ -117,6 +129,13 @@ export default function Dashboard() {
               <Stat label="Resultado contratual estimado" value={fmtBRL(t.result)} hint="soma dos contratos ativos" icon={<BadgeCheck className="size-4" />} tone="green" />
             </>}
           </div>
+          {can('owner', 'financial') && (() => {
+            const al: string[] = [];
+            if (t.overdueCount) al.push(`${t.overdueCount} pagamento(s) vencido(s): ${fmtBRL(t.overdueAmount)} (inadimplência ${fmtPct(t.defaultRateBp)} dos vencidos).`);
+            if (t.dueSoon) al.push(`${t.dueSoon} pagamento(s) vencem nos próximos 7 dias.`);
+            if (t.capitalAvail > 0 && t.capitalNeeded > t.capitalAvail) al.push(`Capital insuficiente: instalações pendentes exigem ${fmtBRL(t.capitalNeeded)}, disponível ${fmtBRL(t.capitalAvail)}.`);
+            return al.length ? <Notice tone="warn" title="Alertas financeiros" className="mb-6">{al.map((a) => <p key={a}>{a}</p>)}</Notice> : null;
+          })()}
           <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
             <Card className="p-5"><p className="mb-4 font-semibold">Orçamentos {range > 90 ? 'por semana' : 'por dia'}</p><DailyBars data={daily} /></Card>
             <Card className="p-5">

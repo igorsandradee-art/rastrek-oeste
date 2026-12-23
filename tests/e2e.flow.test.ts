@@ -63,8 +63,8 @@ d('jornada completa do cliente', () => {
     token = r.json.token;
     const p = await call(`proposal/${token}`);
     expect(p.status).toBe(200);
-    expect(p.json.pricing.tiers.essencial.monthly).toBe(3490);
-    expect(p.json.pricing.tiers.premium.monthly).toBe(5990);
+    expect(p.json.pricing.tiers.essencial.monthly).toBe(3990);
+    expect(p.json.pricing.tiers.premium.monthly).toBe(6490);
     expect(p.json.pricing.tiers.premium.monthlySavings).toBe(1000);
     expect(p.json.items[0].model_name).toBe('Voyage');
     expect(p.json.quote.stage).toBe('proposal');
@@ -163,7 +163,7 @@ d('jornada completa do cliente', () => {
     const ok = await call(`proposal/${token}`, { body: { action: 'accept_contract', verify: '1234', agree: true, name: 'Maria da Silva', document: '52998224725', sha256: c.body_sha256 } });
     expect(ok.status).toBe(200);
     const pay = await sb.pool.query(`select amount_cents, txid from payments where kind='adhesion' order by created_at desc limit 1`);
-    expect(Number(pay.rows[0].amount_cents)).toBe(14990);
+    expect(Number(pay.rows[0].amount_cents)).toBe(15990);
     const ev = await sb.pool.query(`select evidence from contracts where status='accepted' limit 1`);
     expect(ev.rows[0].evidence.body_sha256).toBe(c.body_sha256);
   });

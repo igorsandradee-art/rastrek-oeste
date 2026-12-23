@@ -102,7 +102,8 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
   if (meta.manual?.marginOverride) {
     for (const t of ['essencial', 'premium'] as Tier[]) {
       const tr = pr.tiers[t];
-      if (tr.reason === 'below_margin') { tr.available = true; tr.reason = undefined; }
+      // Nunca libera condição com prejuízo: todas as linhas precisam de resultado positivo.
+      if (tr.reason === 'below_margin' && tr.lines.length && tr.lines.every((l) => l.internal.unitResult > 0)) { tr.available = true; tr.reason = undefined; }
     }
   }
   const pub = toPublic(pr);
@@ -306,7 +307,8 @@ export async function getProposal(token: string, verifyCode: string | null) {
       whatsapp_hint: `••••${onlyDigits(q.whatsapp).slice(-4).replace(/\d/g, '•')}`.slice(0, 8),
     },
     items: (items.data ?? []).map((i: any) => ({ ...i, kind: (catMap.get(i.category_id) as any)?.kind ?? 'car',
-      image_url: (catMap.get(i.category_id) as any)?.generic_image_url || null })),
+      // Foto do modelo (catálogo) tem prioridade; sem ela, imagem da categoria ou silhueta ilustrativa.
+      image_url: (!i.is_generic_image && i.image_url) || (catMap.get(i.category_id) as any)?.generic_image_url || null })),
     pricing: q.pricing,
     benefits: bundle.benefits, campaign: bundle.campaign,
     partnerValidation: pv.data ? { status: pv.data.status, due_at: pv.data.due_at } : null,
@@ -387,6 +389,17 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'Contratação já solicitada');
       const t = q.pricing.tiers[tier];
       if (!t?.available) throw new HttpError(409, 'Plano indisponível para esta proposta');
+      // Proteção financeira no servidor: margem entre a mínima e a saudável exige aprovação administrativa.
+      if (!q.margin_override) {
+        const fin = (await sb.from('quote_financials').select('snapshot').eq('quote_id', q.id).maybeSingle()).data as any;
+        const st = fin?.snapshot?.result?.tiers?.[tier]?.internal?.status;
+        if (st === 'blocked') throw new HttpError(409, 'Plano indisponível para esta proposta');
+        if (st === 'approval') {
+          await logEvent(tenantId, q.id, 'approval_required', `Plano ${tier} requer aprovação administrativa (margem abaixo da faixa saudável)`);
+          await notify(tenantId, 'approval_required', 'Aprovação de margem pendente', `${q.company_name || q.contact_name} — ${q.code}`, `/admin/orcamentos/${q.id}`);
+          throw new HttpError(409, 'Esta condição passa por aprovação da nossa equipe. Entraremos em contato em breve.');
+        }
+      }
       const totals = { selected_tier: tier, adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
       if (needsPartnerValidation(q.channel) && q.partner_status !== 'approved') {
         const s = (await sb.from('tenant_settings').select('partner_validation_hours').eq('tenant_id', tenantId).single()).data as any;

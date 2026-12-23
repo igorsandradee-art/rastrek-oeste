@@ -42,6 +42,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
   const hasCatalog = cfg.models.some((m) => m.category_id === it.category_id);
   const valid = !!it.category_id && it.quantity >= 1;
   const name = [it.brand_name, it.model_name].filter(Boolean).join(' ') || cat?.name || 'Veículo';
+  const modelImg = it.model_id ? cfg.models.find((m) => m.id === it.model_id)?.image_url : null;
 
   return (
     <Modal open onClose={onClose} title={initial ? 'Editar veículo' : 'Adicionar veículo'} wide
@@ -119,7 +120,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
         <div className="flex flex-col items-center justify-center rounded-2xl bg-[radial-gradient(ellipse_at_bottom,rgba(253,184,19,0.12),transparent_70%)] p-4">
           <AnimatePresence mode="wait">
             <motion.div key={(it.model_id ?? '') + it.category_id} initial={{ x: -60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0 }} transition={{ type: 'spring', stiffness: 120, damping: 18 }} className="w-full">
-              <VehicleImage src={cat?.generic_image_url} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
+              <VehicleImage src={modelImg || cat?.generic_image_url} illustrative={!modelImg} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
             </motion.div>
           </AnimatePresence>
           <p className="mt-3 text-center text-sm font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>
@@ -150,9 +151,12 @@ export default function Simulator() {
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const termOptions = useMemo(() => (!cfg ? [] : partner === 'none' ? (cfg.rules.conventional_terms ?? cfg.rules.allowed_terms) : cfg.rules.allowed_terms), [cfg, partner]);
+  useEffect(() => { if (termOptions.length && !termOptions.includes(term)) setTerm(termOptions[termOptions.length - 1]); }, [termOptions]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!cfg) return;
-    setTerm(cfg.rules.default_term);
+    const conv = cfg.rules.conventional_terms ?? cfg.rules.allowed_terms;
+    setTerm(conv.includes(cfg.rules.default_term) ? cfg.rules.default_term : conv[conv.length - 1]);
     if (!d.city && cfg.company.city) setD((x) => ({ ...x, city: cfg.company.city! }));
     const slug = params.get('categoria');
     const c = slug && cfg.categories.find((x) => x.slug === slug);
@@ -283,7 +287,7 @@ export default function Simulator() {
                       return (
                         <motion.div key={it.uid} layout initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 30, height: 0 }}
                           className="flex items-center gap-4 rounded-2xl border border-white/10 bg-ink-900 p-3">
-                          <VehicleImage src={c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
+                          <VehicleImage src={(it.model_id && cfg.models.find((m) => m.id === it.model_id)?.image_url) || c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>
                             <p className="text-sm text-ink-300">{c?.name} · {it.quantity} {it.quantity > 1 ? 'unidades' : 'unidade'}</p>
@@ -306,8 +310,9 @@ export default function Simulator() {
             {step === 4 && (
               <>
                 <h1 className="mt-2 text-3xl font-bold tracking-tight">Prazo do contrato</h1>
+                <p className="mt-2 text-sm text-ink-300">{partner === 'none' ? 'Plano convencional com contrato de 12 meses.' : 'Clientes XGS: 12 ou 24 meses, mediante validação do vínculo.'} Instalação inclusa e 1ª mensalidade grátis.</p>
                 <div className="mt-6 grid grid-cols-2 gap-3">
-                  {cfg.rules.allowed_terms.map((t) => (
+                  {termOptions.map((t) => (
                     <button key={t} type="button" onClick={() => setTerm(t)} className={cx('focus-ring rounded-2xl border p-5 text-left transition', term === t ? 'border-gold-500 bg-gold-500/10' : 'border-white/10 bg-ink-900 hover:border-white/25')}>
                       <span className="block text-3xl font-bold">{t}</span><span className="text-sm text-ink-300">meses</span>
                     </button>

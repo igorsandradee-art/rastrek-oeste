@@ -130,14 +130,14 @@ export function normalizeKind(k: string | undefined | null): Kind {
 }
 
 /** Imagem cadastrada (WebP/PNG transparente) ou silhueta identificada como ilustrativa. */
-export function VehicleImage({ src, kind, alt, className, showTag = true }: { src?: string | null; kind: Kind; alt: string; className?: string; showTag?: boolean }) {
+export function VehicleImage({ src, kind, alt, className, showTag = true, illustrative = false }: { src?: string | null; kind: Kind; alt: string; className?: string; showTag?: boolean; illustrative?: boolean }) {
   const [failed, setFailed] = useState(false);
   const generic = !src || failed;
   return (
     <div className={cx('relative', className)}>
       {generic ? <Silhouette kind={kind} className="h-full w-full" /> :
         <img src={src!} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} className="h-full w-full object-contain drop-shadow-[0_18px_18px_rgba(0,0,0,0.55)]" />}
-      {generic && showTag && <span className="absolute bottom-0 right-0 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-300">Imagem ilustrativa</span>}
+      {(generic || illustrative) && showTag && <span className="absolute bottom-0 right-0 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-300">Imagem ilustrativa</span>}
     </div>
   );
 }

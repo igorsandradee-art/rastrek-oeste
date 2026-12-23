@@ -164,23 +164,38 @@ export function DataTable<T extends Record<string, any>>({ rows, cols, loading, 
 }
 
 // ---------------- Upload de imagem ----------------
+/** Otimiza fotos no navegador antes do envio: até 800 px de largura, WebP (mantém transparência). SVG segue sem alteração. */
+export async function optimizeImage(f: File, maxW = 800, quality = 0.82): Promise<{ blob: Blob; type: string; ext: string }> {
+  if (f.type === 'image/svg+xml' || typeof createImageBitmap !== 'function') return { blob: f, type: f.type, ext: f.name.split('.').pop()?.toLowerCase() ?? 'img' };
+  const bmp = await createImageBitmap(f);
+  const scale = Math.min(1, maxW / bmp.width);
+  const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+  const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d'); if (!ctx) return { blob: f, type: f.type, ext: 'img' };
+  ctx.imageSmoothingQuality = 'high'; ctx.drawImage(bmp, 0, 0, w, h); bmp.close?.();
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/webp', quality));
+  // Usa o original se o navegador não gerar WebP ou se ele já for menor.
+  if (!blob || blob.type !== 'image/webp' || (blob.size >= f.size && scale === 1)) return { blob: f, type: f.type, ext: f.name.split('.').pop()?.toLowerCase() ?? 'img' };
+  return { blob, type: 'image/webp', ext: 'webp' };
+}
 export function ImageUpload({ bucket, value, onChange, label = 'Imagem', hint }: { bucket: 'catalog' | 'branding'; value: string | null; onChange: (url: string | null) => void; label?: string; hint?: string }) {
   const { tenant } = useAdmin();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const upload = async (f: File) => {
     if (!['image/webp', 'image/png', 'image/jpeg', 'image/svg+xml'].includes(f.type)) return toast('error', 'Use WebP, PNG, JPG ou SVG.');
-    if (f.size > 3 * 1024 * 1024) return toast('error', 'Máximo 3 MB.');
+    if (f.size > 15 * 1024 * 1024) return toast('error', 'Máximo 15 MB.');
     setBusy(true);
-    const ext = f.name.split('.').pop()?.toLowerCase() ?? 'webp';
-    const path = `${tenant!.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const r = await supabase.storage.from(bucket).upload(path, f, { contentType: f.type, cacheControl: '31536000' });
+    const o = await optimizeImage(f).catch(() => ({ blob: f as Blob, type: f.type, ext: f.name.split('.').pop()?.toLowerCase() ?? 'img' }));
+    if (o.blob.size > 3 * 1024 * 1024) { setBusy(false); return toast('error', 'Imagem muito grande mesmo após otimização (máx. 3 MB).'); }
+    const path = `${tenant!.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${o.ext}`;
+    const r = await supabase.storage.from(bucket).upload(path, o.blob, { contentType: o.type, cacheControl: '31536000' });
     setBusy(false);
     if (r.error) return toast('error', r.error.message);
     onChange(publicUrl(bucket, path));
   };
   return (
-    <Field label={label} hint={hint ?? 'Prefira WebP/PNG com fundo transparente, até 3 MB.'}>
+    <Field label={label} hint={hint ?? 'Foto lateral com fundo transparente (PNG/WebP). Otimizada automaticamente para carregar rápido.'}>
       <div className="flex items-center gap-3">
         <div className="flex size-20 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[conic-gradient(#222_25%,#2b2b2b_0_50%,#222_0_75%,#2b2b2b_0)] bg-[length:14px_14px]">
           {value ? <img src={value} alt="" className="h-full w-full object-contain" /> : <ImageIcon className="size-6 text-ink-400" />}

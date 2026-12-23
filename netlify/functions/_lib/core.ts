@@ -63,13 +63,14 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 
 export async function loadPricingConfig(tenantId: string): Promise<PricingConfig & { settings: any }> {
   const sb = db();
-  const [settings, cats, prices, costs, ccosts, discounts] = await Promise.all([
+  const [settings, cats, prices, costs, ccosts, discounts, tiers] = await Promise.all([
     sb.from('tenant_settings').select('*').eq('tenant_id', tenantId).single(),
     sb.from('vehicle_categories').select('id,slug,name,kind,pricing_mode,premium_enabled,active').eq('tenant_id', tenantId),
     sb.from('price_rules').select('category_id,tier,channel,term_months,adhesion_cents,monthly_cents,active').eq('tenant_id', tenantId),
     sb.from('tenant_costs').select('*').eq('tenant_id', tenantId).single(),
     sb.from('category_costs').select('*').eq('tenant_id', tenantId),
     sb.from('discount_rules').select('*').eq('tenant_id', tenantId),
+    sb.from('volume_price_tiers').select('category_id,min_qty,max_qty,adhesion_cents,monthly_cents,active').eq('tenant_id', tenantId),
   ]);
   const s = must(settings, 'Configuração não encontrada') as any;
   const c = must(costs, 'Custos não configurados') as any;
@@ -83,6 +84,8 @@ export async function loadPricingConfig(tenantId: string): Promise<PricingConfig
     discounts: must(discounts) as any[],
     discountsEnabled: s.discounts_enabled, discountStacking: s.discount_stacking, maxDiscountBp: s.max_discount_bp,
     minMarginCents: Number(s.min_margin_cents), maxVehiclesAuto: s.max_vehicles_auto, allowedTerms: s.allowed_terms,
+    volumeTiers: ((tiers.data ?? []) as any[]).map((v) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents) })),
+    conventionalTerms: s.conventional_terms ?? undefined, marginHealthyBp: s.margin_healthy_bp ?? undefined, marginMinBp: s.margin_min_bp ?? undefined,
   };
 }
 

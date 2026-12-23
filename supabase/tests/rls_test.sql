@@ -50,6 +50,7 @@ set role anon;
 select test.expect_error('select * from public.quotes', 'anon não lê orçamentos');
 select test.expect_error('select * from public.tenant_costs', 'anon não lê custos');
 select test.expect_error('select * from public.price_rules', 'anon não lê tabela de preços diretamente');
+select test.expect_error('select * from public.volume_price_tiers', 'anon não lê faixas por quantidade');
 select test.expect_error('select public.rate_limit_hit(''x'',1,1)', 'anon não usa rate_limit');
 reset role;
 
@@ -63,13 +64,19 @@ select test.expect_count('select * from public.tenant_settings where pix_key is 
 select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,null)$$, 'owner B não aprova pagamento do tenant A');
 select test.expect_error($$insert into public.tenant_members(tenant_id,user_id,role) values ((select id from public.tenants where slug='rastrek-oeste'),'00000000-0000-0000-0000-0000000000b1','owner')$$, 'owner B não se adiciona ao tenant A');
 update public.price_rules set monthly_cents = 1 where true;
+update public.volume_price_tiers set monthly_cents = 1 where true;
+select test.expect_count('select * from public.volume_price_tiers', 0, 'owner B não vê faixas do tenant A');
 reset role;
+select test.expect_count('select * from public.volume_price_tiers where monthly_cents = 1', 0, 'update cross-tenant em faixas não teve efeito');
 select test.expect_count('select * from public.price_rules where monthly_cents = 1', 0, 'update cross-tenant em preços não teve efeito');
 
 -- ===== COMERCIAL A =====
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a2';
 select test.expect_count('select * from public.quotes', 1, 'comercial vê orçamentos do próprio tenant');
 select test.expect_count('select * from public.tenant_costs', 0, 'comercial não vê custos internos');
+update public.volume_price_tiers set monthly_cents = 1 where true;
+select test.expect_count('select * from public.volume_price_tiers where monthly_cents = 1', 0, 'comercial não altera faixas (somente proprietário)');
+select test.expect_error($$select public.staff_approve_margin((select id from public.quotes where code = 'RO-TEST1'), 'essencial')$$, 'comercial não aprova margem');
 select test.expect_count('select * from public.quote_financials', 0, 'comercial não vê margens');
 select test.expect_count('select * from public.partner_offers', 0, 'comercial não vê preços de parceiros');
 select test.expect_error($$update public.quotes set monthly_total_cents = 100 where code = 'RO-TEST1'$$, 'comercial não altera condições aceitas');
