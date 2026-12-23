@@ -14,13 +14,14 @@ const TABLE: [string, Tier, number, number, number, number][] = [
 const TRUCK: [number, number | null, number, number][] = [ // de, até, mensal, adesão
   [1, 1, 15000, 19990], [2, 2, 12990, 17990], [3, 4, 10990, 16990], [5, 9, 8990, 15990], [10, 19, 8190, 14990], [20, 24, 7790, 14990], [25, null, 7499, 14990],
 ];
+const TRUCK24 = [13990, 12090, 10190, 8390, 7590, 7290, 6990]; // mensalidade 24 meses por faixa
 const prices: PriceRule[] = TABLE.flatMap(([c, tier, adh, conv, x12, x24]) => [
   { category_id: c, tier, channel: 'conventional', term_months: 12, adhesion_cents: adh, monthly_cents: conv, active: true },
-  { category_id: c, tier, channel: 'conventional', term_months: 24, adhesion_cents: adh, monthly_cents: conv, active: true },
+  { category_id: c, tier, channel: 'conventional', term_months: 24, adhesion_cents: adh, monthly_cents: c === C.cam ? 13990 : conv - 700, active: true },
   { category_id: c, tier, channel: 'xgs', term_months: 12, adhesion_cents: adh, monthly_cents: x12, active: true },
   { category_id: c, tier, channel: 'xgs', term_months: 24, adhesion_cents: adh, monthly_cents: x24, active: true },
 ]);
-const volumeTiers: VolumeTier[] = TRUCK.map(([min, max, m, a]) => ({ category_id: C.cam, min_qty: min, max_qty: max, monthly_cents: m, adhesion_cents: a, active: true }));
+const volumeTiers: VolumeTier[] = TRUCK.map(([min, max, m, a], i) => ({ category_id: C.cam, min_qty: min, max_qty: max, monthly_cents: m, monthly_24_cents: TRUCK24[i], adhesion_cents: a, active: true }));
 const cat = (id: string, kind: string, premium: boolean, mode: 'auto' | 'custom' = 'auto') => ({ id, slug: id, name: id, kind, pricing_mode: mode, premium_enabled: premium, active: true });
 const cfg = (over: Partial<PricingConfig> = {}): PricingConfig => ({
   categories: [cat(C.moto, 'moto', true), cat(C.carro, 'car', true), cat(C.suv, 'suv', true), cat(C.cam, 'truck', false), cat(C.trator, 'tractor', false, 'custom')],
@@ -41,14 +42,19 @@ describe('tabela de preços 3.0', () => {
       expect([t('conventional', 12).adhesion, t('conventional', 12).monthly]).toEqual([adh, conv]);
       expect([t('xgs', 12).adhesion, t('xgs', 12).monthly]).toEqual([adh, x12]);
       expect([t('xgs', 24).adhesion, t('xgs', 24).monthly]).toEqual([adh, x24]);
-      // economia XGS sobre o convencional (referência 12m)
-      expect(t('xgs', 24).monthlySavings).toBe(conv - x24);
+      // economia XGS sobre o convencional do mesmo prazo
+      expect(t('xgs', 12).monthlySavings).toBe(conv - x12);
+      expect(t('xgs', 24).monthlySavings).toBe((c === C.cam ? 13990 : conv - 700) - x24);
     });
   }
-  it('convencional 24 meses com os mesmos valores do 12', () => {
-    const t = q([[C.moto, 1]], 'conventional', 24).tiers.essencial;
-    expect([t.adhesion, t.monthly, t.available]).toEqual([12990, 4490, true]);
-    expect(t.contractTotal).toBe(12990 + 4490 * 23); expect(t.internal.status).toBe('healthy');
+  it('convencional 24 meses: mensalidade menor, mesma adesão, margem saudável e acima do XGS 24m', () => {
+    for (const [c, tier, adh, conv, , x24] of TABLE) {
+      const t = q([[c, 1]], 'conventional', 24).tiers[tier];
+      const m24 = c === C.cam ? 13990 : conv - 700;
+      expect([t.adhesion, t.monthly, t.available]).toEqual([adh, m24, true]);
+      expect(t.contractTotal).toBe(adh + m24 * 23); expect(t.internal.status).toBe('healthy');
+      expect(m24).toBeLessThan(conv); expect(m24).toBeGreaterThan(x24);
+    }
   });
   it('prazo restrito por modalidade (quando configurado) é recusado e sugere alternativa', () => {
     const r = q([[C.carro, 1]], 'conventional', 24, cfg({ conventionalTerms: [12] }));
@@ -75,16 +81,24 @@ describe('caminhões: tabela progressiva', () => {
     expect(t.lines[0].unitMonthly).toBe(m); expect(t.lines[0].unitAdhesion).toBe(a);
     expect(t.monthly).toBe(m * n); expect(t.available).toBe(true);
   });
-  it('total do contrato nunca diminui ao aumentar a quantidade (1 a 49)', () => {
-    let prev = 0;
-    for (let n = 1; n <= 49; n++) { const t = unit(n); expect(t.reason).toBeUndefined(); expect(t.contractTotal).toBeGreaterThan(prev); prev = t.contractTotal; }
+  it('total do contrato nunca diminui ao aumentar a quantidade (1 a 49), em 12 e 24 meses', () => {
+    for (const term of [12, 24]) {
+      let prev = 0;
+      for (let n = 1; n <= 49; n++) { const t = unit(n, 'conventional', term); expect(t.reason).toBeUndefined(); expect(t.contractTotal).toBeGreaterThan(prev); prev = t.contractTotal; }
+    }
+  });
+  it.each(TRUCK.map(([min], i) => [min, TRUCK24[i]]))('24 meses: %i caminhão(ões) a %i por veículo', (n, m24) => {
+    const t = unit(n, 'conventional', 24);
+    expect(t.lines[0].unitMonthly).toBe(m24); expect(t.internal.status).toBe('healthy');
+    expect(m24).toBeLessThan(unit(n, 'conventional', 12).lines[0].unitMonthly);
   });
   it('XGS: melhor condição elegível, sem acumular (individual XGS; frota pela faixa)', () => {
     expect(unit(1, 'xgs', 12).lines[0].unitMonthly).toBe(13990);
     expect(unit(1, 'xgs', 24).lines[0].unitMonthly).toBe(12990);
     expect(unit(1, 'xgs', 24).lines[0].unitAdhesion).toBe(19990);
     expect(unit(2, 'xgs', 12).lines[0].unitMonthly).toBe(12990); // faixa (129,90) < XGS 12m (139,90)
-    expect(unit(5, 'xgs', 24).lines[0].unitMonthly).toBe(8990);
+    expect(unit(5, 'xgs', 24).lines[0].unitMonthly).toBe(8390); // faixa 24m (83,90) < XGS 24m (129,90)
+    expect(unit(5, 'xgs', 12).lines[0].unitMonthly).toBe(8990);
     expect(unit(5, 'xgs', 24).lines[0].unitAdhesion).toBe(15990);
     expect(unit(5, 'xgs', 24).lines[0].discountBp).toBe(0);
   });
@@ -157,8 +171,9 @@ const DB = process.env.E2E_DATABASE_URL;
       const got = r.rows.map((x) => `${x.slug}|${x.tier}|${x.channel}|${x.term_months}|${x.adhesion_cents}|${x.monthly_cents}`).sort();
       const want = prices.filter((p) => p.active).map((p) => `${p.category_id}|${p.tier}|${p.channel}|${p.term_months}|${p.adhesion_cents}|${p.monthly_cents}`).sort();
       expect(got).toEqual(want);
-      const v = await c.query(`select min_qty, max_qty, monthly_cents, adhesion_cents from volume_price_tiers v join tenants t on t.id = v.tenant_id where t.slug = 'rastrek-oeste' order by min_qty`);
+      const v = await c.query(`select min_qty, max_qty, monthly_cents, adhesion_cents, monthly_24_cents from volume_price_tiers v join tenants t on t.id = v.tenant_id where t.slug = 'rastrek-oeste' order by min_qty`);
       expect(v.rows.map((x) => [x.min_qty, x.max_qty, x.monthly_cents, x.adhesion_cents])).toEqual(TRUCK);
+      expect(v.rows.map((x) => x.monthly_24_cents)).toEqual(TRUCK24);
       const k = (await c.query(`select tc.* from tenant_costs tc join tenants t on t.id = tc.tenant_id where t.slug = 'rastrek-oeste'`)).rows[0];
       expect([k.equipment_cents, k.installation_cents, k.chip_unit_monthly_cents, k.chip_count, k.franchise_monthly_cents, k.other_fixed_monthly_cents, k.tow_monthly_cents, k.op_monthly_essencial_cents, k.op_monthly_premium_cents].map(Number))
         .toEqual([20000, 10000, 890, 46, 10000, 10000, 2000, 1800, 3800]);

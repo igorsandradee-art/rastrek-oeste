@@ -24,7 +24,9 @@ export interface Costs {
   extra_fixed_monthly_cents?: number; capital_available_cents?: number;
 }
 /** Tabela progressiva por quantidade da categoria (ex.: caminhões). Valores unitários, condição convencional. */
-export interface VolumeTier { category_id: string; min_qty: number; max_qty: number | null; adhesion_cents: number; monthly_cents: number; active: boolean }
+export interface VolumeTier { category_id: string; min_qty: number; max_qty: number | null; adhesion_cents: number; monthly_cents: number; active: boolean;
+  /** Mensalidade unitária para prazos de 24 meses ou mais (opcional; sem ela vale monthly_cents). */
+  monthly_24_cents?: number | null }
 export interface CategoryCost {
   category_id: string; equipment_cents: number | null; installation_cents: number | null;
   op_monthly_essencial_cents: number | null; op_monthly_premium_cents: number | null;
@@ -200,10 +202,10 @@ export function resolveUnitPrice(cfg: PricingConfig, category_id: string, tier: 
   const convRule = findPrice(cfg, category_id, tier, 'conventional', term) ?? convTerms.map((t) => findPrice(cfg, category_id, tier, 'conventional', t)).find(Boolean);
   const at = (q: number) => {
     const vt = tier === 'essencial' ? volumeTierFor(cfg, category_id, q) : null;
-    const conv: UnitPrice | undefined = vt ? { adhesion_cents: vt.adhesion_cents, monthly_cents: vt.monthly_cents } : convRule;
+    const conv: UnitPrice | undefined = vt ? { adhesion_cents: vt.adhesion_cents, monthly_cents: term >= 24 && vt.monthly_24_cents ? vt.monthly_24_cents : vt.monthly_cents } : convRule;
     let p: UnitPrice | undefined;
     if (channel === 'conventional') p = vt ? conv : rule;
-    else if (vt) p = rule && rule.monthly_cents < vt.monthly_cents ? { adhesion_cents: vt.adhesion_cents, monthly_cents: rule.monthly_cents } : conv;
+    else if (vt) p = rule && conv && rule.monthly_cents < conv.monthly_cents ? { adhesion_cents: vt.adhesion_cents, monthly_cents: rule.monthly_cents } : conv;
     else p = rule;
     return { p, conv, vt };
   };

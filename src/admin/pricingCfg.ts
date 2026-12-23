@@ -22,7 +22,7 @@ export async function loadPricingCfg(tenantId: string): Promise<{ cfg: PricingCo
     categoryCosts: (cc.data ?? []).map((x: any) => ({ category_id: x.category_id, equipment_cents: n(x.equipment_cents), installation_cents: n(x.installation_cents), op_monthly_essencial_cents: n(x.op_monthly_essencial_cents), op_monthly_premium_cents: n(x.op_monthly_premium_cents) })),
     discounts: disc.data ?? [], discountsEnabled: st.discounts_enabled, discountStacking: st.discount_stacking, maxDiscountBp: st.max_discount_bp,
     minMarginCents: Number(st.min_margin_cents), maxVehiclesAuto: st.max_vehicles_auto, allowedTerms: st.allowed_terms,
-    volumeTiers: (vt.data ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents) })),
+    volumeTiers: (vt.data ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })),
     conventionalTerms: st.conventional_terms ?? undefined, marginHealthyBp: st.margin_healthy_bp ?? undefined, marginMinBp: st.margin_min_bp ?? undefined,
   };
   return { cfg, settings: st, costs: c, categories: cats.data ?? [], volumeTiers: vt.data ?? [] };

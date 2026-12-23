@@ -68,7 +68,7 @@ d('jornada completa do cliente', () => {
     expect(p.status).toBe(200);
     expect(p.json.pricing.tiers.essencial.monthly).toBe(3990);
     expect(p.json.pricing.tiers.premium.monthly).toBe(6490);
-    expect(p.json.pricing.tiers.premium.monthlySavings).toBe(1000);
+    expect(p.json.pricing.tiers.premium.monthlySavings).toBe(300); // convencional 24m (67,90) − XGS 24m (64,90);
     expect(p.json.items[0].model_name).toBe('Voyage');
     expect(p.json.quote.stage).toBe('proposal');
     expect(p.json.sensitive).toBeNull();

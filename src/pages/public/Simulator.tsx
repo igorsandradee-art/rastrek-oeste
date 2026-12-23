@@ -120,7 +120,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
         <div className="flex flex-col items-center justify-center rounded-2xl bg-[radial-gradient(ellipse_at_bottom,rgba(253,184,19,0.12),transparent_70%)] p-4">
           <AnimatePresence mode="wait">
             <motion.div key={(it.model_id ?? '') + it.category_id} initial={{ x: -60, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 60, opacity: 0 }} transition={{ type: 'spring', stiffness: 120, damping: 18 }} className="w-full">
-              <VehicleImage src={modelImg || cat?.generic_image_url} illustrative={!modelImg} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
+              <VehicleImage src={modelImg || cat?.generic_image_url || (!cat ? '/brand/vehicles/carro.webp' : null)} illustrative={!modelImg} kind={normalizeKind(cat?.kind)} alt={name} className="h-32 w-full" />
             </motion.div>
           </AnimatePresence>
           <p className="mt-3 text-center text-sm font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>

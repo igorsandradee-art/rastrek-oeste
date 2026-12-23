@@ -43,7 +43,7 @@ export default function Pricing() {
   const [saving, setSaving] = useState(false);
   const load = async () => {
     const d = await loadPricingCfg(tenant!.id); setData(d); setCosts(d?.costs ?? null); setMinMargin(Number(d?.settings.min_margin_cents ?? 0)); setEdits({});
-    setTiers((d?.volumeTiers ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents) })));
+    setTiers((d?.volumeTiers ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })));
     if (d) setRules({ conventional_terms: d.settings.conventional_terms ?? d.settings.allowed_terms, margin_healthy_bp: d.settings.margin_healthy_bp ?? 2000, margin_min_bp: d.settings.margin_min_bp ?? 1000 });
   };
   useEffect(() => { if (tenant) load(); }, [tenant?.id]); // eslint-disable-line react-hooks/exhaustive-deps

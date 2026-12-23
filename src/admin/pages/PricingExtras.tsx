@@ -25,8 +25,11 @@ export function VolumeTiersEditor({ categories, rows, setRows, disabled }: { cat
       const nx = L[k + 1];
       if (nx && (r.max_qty == null || r.max_qty + 1 !== nx.min_qty)) out.push(`Faixa ${r.min_qty}–${r.max_qty ?? '+'} não encosta na próxima (${nx.min_qty}).`);
       if (nx) {
-        const tot = (x: TierRow, q: number) => (x.adhesion_cents + x.monthly_cents * 11) * q;
-        if (tot(nx, nx.min_qty) < tot(r, nx.min_qty - 1)) out.push(`Total de ${nx.min_qty} veículos fica menor que o de ${nx.min_qty - 1}: a proposta irá para análise manual.`);
+        for (const term of [12, 24]) {
+          const m = (x: TierRow) => (term >= 24 && x.monthly_24_cents ? x.monthly_24_cents : x.monthly_cents);
+          const tot = (x: TierRow, q: number) => (x.adhesion_cents + m(x) * (term - 1)) * q;
+          if (tot(nx, nx.min_qty) < tot(r, nx.min_qty - 1)) out.push(`${term} meses: total de ${nx.min_qty} veículos fica menor que o de ${nx.min_qty - 1}; a proposta irá para análise manual.`);
+        }
       }
     });
     return out;
@@ -40,19 +43,20 @@ export function VolumeTiersEditor({ categories, rows, setRows, disabled }: { cat
       <p className="mb-3 text-sm text-ink-300">Valores unitários da condição convencional. Parceiros (XGS) recebem automaticamente a melhor condição elegível entre a faixa e o preço do parceiro, sem acumular descontos.</p>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[620px] text-sm">
-          <thead><tr className="text-left text-xs text-ink-400"><th className="py-1">De</th><th>Até</th><th>Mensalidade unitária</th><th>Adesão unitária</th><th>Ativa</th><th /></tr></thead>
+          <thead><tr className="text-left text-xs text-ink-400"><th className="py-1">De</th><th>Até</th><th>Mensalidade 12 meses</th><th>Mensalidade 24 meses</th><th>Adesão unitária</th><th>Ativa</th><th /></tr></thead>
           <tbody>
             {list.map(({ r, i }) => (
               <tr key={(r.id ?? 'n') + i} className="border-t border-white/5">
                 <td className="py-1.5 pr-2"><Input disabled={disabled} type="number" min={1} value={r.min_qty} onChange={(e) => upd(i, { min_qty: Math.max(1, Number(e.target.value) || 1) })} className="h-9 w-20" /></td>
                 <td className="pr-2"><Input disabled={disabled} type="number" min={1} placeholder="sem limite" value={r.max_qty ?? ''} onChange={(e) => upd(i, { max_qty: e.target.value === '' ? null : Number(e.target.value) })} className="h-9 w-24" /></td>
                 <td className="pr-2"><Input disabled={disabled} inputMode="decimal" key={'m' + r.monthly_cents} defaultValue={centsToInput(r.monthly_cents)} onBlur={(e) => upd(i, { monthly_cents: parseBRL(e.target.value) })} className="h-9 w-28 text-right" /></td>
+                <td className="pr-2"><Input disabled={disabled} inputMode="decimal" placeholder="igual 12m" key={'m24' + r.monthly_24_cents} defaultValue={r.monthly_24_cents ? centsToInput(r.monthly_24_cents) : ''} onBlur={(e) => upd(i, { monthly_24_cents: e.target.value ? parseBRL(e.target.value) : null })} className="h-9 w-28 text-right" /></td>
                 <td className="pr-2"><Input disabled={disabled} inputMode="decimal" key={'a' + r.adhesion_cents} defaultValue={centsToInput(r.adhesion_cents)} onBlur={(e) => upd(i, { adhesion_cents: parseBRL(e.target.value) })} className="h-9 w-28 text-right" /></td>
                 <td><input type="checkbox" disabled={disabled} checked={r.active} onChange={(e) => upd(i, { active: e.target.checked })} aria-label="Faixa ativa" className="size-4 accent-[#d4a017]" /></td>
                 <td>{!disabled && <button className="rounded-lg p-2 text-ink-300 hover:bg-white/5" aria-label="Remover faixa" onClick={() => upd(i, { _del: true })}><Trash2 className="size-4" /></button>}</td>
               </tr>
             ))}
-            {!list.length && <tr><td colSpan={6} className="py-4 text-center text-ink-300">Sem faixas: a categoria usa a tabela de preços normal.</td></tr>}
+            {!list.length && <tr><td colSpan={7} className="py-4 text-center text-ink-300">Sem faixas: a categoria usa a tabela de preços normal.</td></tr>}
           </tbody>
         </table>
       </div>
