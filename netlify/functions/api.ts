@@ -9,7 +9,7 @@ async function publicConfig(req: Request) {
   const tenant = await resolveTenant(req);
   const sb = db();
   const t = tenant.id;
-  const [s, cats, brands, models, prices, benefits, campaigns, faqs, partners, offers, tiers] = await Promise.all([
+  const [s, cats, brands, models, prices, benefits, campaigns, faqs, partners, offers] = await Promise.all([
     sb.from('tenant_settings').select('*').eq('tenant_id', t).single(),
     sb.from('vehicle_categories').select('id,slug,name,kind,pricing_mode,premium_enabled,generic_image_url,sort').eq('tenant_id', t).eq('active', true).order('sort'),
     sb.from('vehicle_brands').select('id,name,logo_url').eq('tenant_id', t).eq('active', true).order('name'),
@@ -20,7 +20,6 @@ async function publicConfig(req: Request) {
     sb.from('faqs').select('question,answer,sort').eq('tenant_id', t).eq('active', true).order('sort'),
     sb.from('partners').select('id,slug,name,description,website,logo_url,channel').eq('tenant_id', t).eq('active', true),
     sb.from('partner_offers').select('id,partner_id,name,sort').eq('tenant_id', t).eq('active', true).order('sort'), // sem preço
-    sb.from('volume_price_tiers').select('category_id,min_qty,max_qty,monthly_cents,adhesion_cents').eq('tenant_id', t).eq('active', true).order('min_qty'),
   ]);
   const st = must(s) as any;
   // "A partir de": menor mensalidade e adesão por categoria/plano (preços públicos de tabela)
@@ -43,8 +42,6 @@ async function publicConfig(req: Request) {
     rules: { allowed_terms: st.allowed_terms, conventional_terms: st.conventional_terms ?? st.allowed_terms, default_term: st.default_term, partner_validation_hours: st.partner_validation_hours,
       proposal_validity_days: st.proposal_validity_days, consent_text: st.consent_text, consent_version: st.consent_version, privacy_text: st.privacy_text },
     categories: cats.data ?? [], brands: brands.data ?? [], models: models.data ?? [],
-    // Tabela progressiva pública (ex.: frotas de caminhões): somente preços de tabela, nunca custos.
-    volumeOffers: ((tiers.data ?? []) as any[]).map((v) => ({ category_id: v.category_id, min_qty: v.min_qty, max_qty: v.max_qty, monthly: Number(v.monthly_cents), adhesion: Number(v.adhesion_cents) })),
     fromPrices: Object.values(from).map((f: any) => ({ ...f, conventional_monthly: Number.isFinite(f.conventional_monthly) ? f.conventional_monthly : null })),
     benefits: benefits.data ?? [], campaign, faqs: faqs.data ?? [],
     partners: ((partners.data ?? []) as any[]).map((p) => ({ ...p, offers: ((offers.data ?? []) as any[]).filter((o) => o.partner_id === p.id).map((o) => ({ id: o.id, name: o.name })) })),

@@ -310,7 +310,7 @@ export default function Simulator() {
             {step === 4 && (
               <>
                 <h1 className="mt-2 text-3xl font-bold tracking-tight">Prazo do contrato</h1>
-                <p className="mt-2 text-sm text-ink-300">{partner === 'none' ? 'Plano convencional com contrato de 12 meses.' : 'Clientes XGS: 12 ou 24 meses, mediante validação do vínculo.'} Instalação inclusa e 1ª mensalidade grátis.</p>
+                <p className="mt-2 text-sm text-ink-300">{partner === 'none' ? 'Escolha o prazo do contrato: 12 ou 24 meses.' : 'Clientes XGS: 12 ou 24 meses, mediante validação do vínculo.'} Instalação inclusa e 1ª mensalidade grátis.</p>
                 <div className="mt-6 grid grid-cols-2 gap-3">
                   {termOptions.map((t) => (
                     <button key={t} type="button" onClick={() => setTerm(t)} className={cx('focus-ring rounded-2xl border p-5 text-left transition', term === t ? 'border-gold-500 bg-gold-500/10' : 'border-white/10 bg-ink-900 hover:border-white/25')}>
@@ -327,7 +327,7 @@ export default function Simulator() {
                     <dt>Veículos</dt><dd className="text-white">{totalQty}</dd>
                   </dl>
                 </div>
-                <Checkbox className="mt-6" checked={consent} onChange={setConsent}>
+                <Checkbox className="mt-6" checked={consent} onChange={(v) => { setConsent(v); if (v) setErrors(({ consent: _c, ...rest }) => rest); }}>
                   {cfg.rules.consent_text} <Link to="/privacidade" target="_blank" className="text-gold-400 underline">Política de privacidade</Link>
                 </Checkbox>
                 {errors.consent && <p className="mt-2 text-xs text-red-400">{errors.consent}</p>}

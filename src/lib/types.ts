@@ -11,7 +11,6 @@ export interface PublicConfig {
   rules: { allowed_terms: number[]; conventional_terms?: number[]; default_term: number; partner_validation_hours: number; proposal_validity_days: number; consent_text: string; consent_version: string; privacy_text: string | null };
   categories: Category[]; brands: Brand[]; models: Model[];
   fromPrices: { category_id: string; tier: 'essencial' | 'premium'; monthly: number; conventional_monthly: number | null; adhesion: number }[];
-  volumeOffers?: { category_id: string; min_qty: number; max_qty: number | null; monthly: number; adhesion: number }[];
   benefits: Benefit[]; campaign: { name: string; headline: string | null; description: string | null } | null;
   faqs: { question: string; answer: string }[]; partners: Partner[];
 }

@@ -4,7 +4,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRight, MapPin, Smartphone, ShieldCheck, ChevronDown, Building2, Truck, FileText, Wifi, Sparkles, PlayCircle, CalendarCheck, QrCode, ClipboardCheck } from 'lucide-react';
 import { useConfig, waLink } from '@/lib/config';
 import { PublicHeader, PublicFooter, WhatsAppFab, BenefitIcon, PartnerMark } from '@/components/brand';
-import { Silhouette } from '@/components/vehicle/VehicleArt';
 import { Badge, Button, Skeleton, cx } from '@/components/ui';
 import { fmtBRL } from '@/shared/money';
 import type { PublicConfig } from '@/lib/types';
@@ -29,8 +28,9 @@ function HeroVisual() {
           <MapPin className="size-6" /><span className="absolute inset-0 animate-ping rounded-full bg-gold-500/40" />
         </span>
       </motion.div>
-      <motion.div className="absolute bottom-[6%] left-[8%] w-[72%]" initial={{ x: -260, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 50, damping: 15, delay: 0.2 }}>
-        <Silhouette kind="car" className="w-full" />
+      <motion.div className="absolute bottom-[4%] left-[2%] w-[80%]" initial={{ x: -260, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 50, damping: 15, delay: 0.2 }}>
+        <img src="/brand/vehicles/carro.webp" alt="Carro protegido pela Rastrek Oeste" width={640} height={301} fetchPriority="high" decoding="async"
+          className="w-full -scale-x-100 drop-shadow-[0_24px_24px_rgba(0,0,0,0.6)]" />
       </motion.div>
       <motion.div className="glass absolute left-[46%] top-[34%] rounded-2xl border border-white/10 px-4 py-3 shadow-2xl" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.4 }}>
         <p className="flex items-center gap-2 text-xs text-ink-300"><span className="size-2 rounded-full bg-emerald-400" /> Localização em tempo real</p>
@@ -50,7 +50,6 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
   const essBenefits = cfg.benefits.filter((b) => b.scope === 'essencial');
   const premBenefits = cfg.benefits.filter((b) => b.scope === 'premium');
   const customCats = cfg.categories.filter((c) => c.pricing_mode === 'custom');
-  const volume = (cfg.volumeOffers ?? []).filter((v) => v.category_id === active.id);
   const Card = ({ title, tier, data, benefits, highlight }: { title: string; tier: string; data?: typeof ess; benefits: typeof essBenefits; highlight?: boolean }) => (
     <motion.div layout {...fade} className={cx('relative flex flex-col rounded-3xl border p-6 sm:p-8', highlight ? 'border-gold-500/50 bg-gradient-to-b from-gold-500/[0.09] to-ink-900' : 'border-white/[0.07] bg-ink-900')}>
       {highlight && <Badge tone="gold" className="absolute -top-3 left-6 bg-ink-950">Com guincho</Badge>}
@@ -63,7 +62,7 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
                 <span className="text-4xl font-bold tracking-tight">{fmtBRL(data.conventional_monthly ?? data.monthly)}</span>
                 <span className="pb-1 text-ink-300">/mês</span>
               </div>
-              <p className="mt-1 text-sm text-ink-300">Adesão única {fmtBRL(data.adhesion)} · contrato de 12 meses</p>
+              <p className="mt-1 text-sm text-ink-300">Adesão única {fmtBRL(data.adhesion)} · contrato de 12 ou 24 meses</p>
               {data.conventional_monthly != null && data.monthly < data.conventional_monthly && (
                 <div className="mt-3 rounded-xl border border-gold-500/25 bg-gold-500/[0.06] p-3 text-sm">
                   <p className="text-ink-200">Clientes XGS: <s className="text-ink-300">{fmtBRL(data.conventional_monthly)}</s> <span className="font-semibold text-gold-300">a partir de {fmtBRL(data.monthly)}/mês</span></p>
@@ -94,7 +93,7 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
       <motion.div {...fade} className="text-center">
         <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">Planos</p>
         <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-5xl">Proteção sob medida, preço justo.</h2>
-        <p className="mx-auto mt-4 max-w-2xl text-ink-300">Escolha o tipo de veículo e veja as condições. Convencional em 12 meses; clientes XGS em 12 ou 24 meses. Equipamento em comodato, adesão única e sem taxa anual de renovação.</p>
+        <p className="mx-auto mt-4 max-w-2xl text-ink-300">Escolha o tipo de veículo e veja as condições. Contratos de 12 ou 24 meses; clientes XGS com mensalidade menor, mediante validação. Equipamento em comodato, adesão única e sem taxa anual de renovação.</p>
       </motion.div>
       <div className="mt-10 flex flex-wrap justify-center gap-2" role="tablist" aria-label="Tipo de veículo">
         {autoCats.map((c) => (
@@ -108,23 +107,6 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
         <Card title="Essencial" tier="essencial" data={ess} benefits={essBenefits} />
         {prem && <Card title="Premium" tier="premium" data={prem} benefits={[...premBenefits]} highlight />}
       </div>
-      {volume.length > 1 && (
-        <motion.div {...fade} className="mx-auto mt-8 max-w-4xl overflow-hidden rounded-3xl border border-gold-500/25 bg-ink-900">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 px-6 py-4">
-            <p className="font-semibold">Frotas de {active.name.toLowerCase()}: quanto mais veículos, menor a mensalidade</p>
-            <span className="text-xs text-ink-300">valores por veículo · contrato de 12 meses</span>
-          </div>
-          <div className="grid grid-cols-2 gap-px bg-white/5 sm:grid-cols-4 lg:grid-cols-7">
-            {volume.map((v) => (
-              <div key={v.min_qty} className="bg-ink-900 px-4 py-3 text-center">
-                <p className="text-xs text-ink-300">{v.max_qty == null ? `${v.min_qty} ou mais` : v.min_qty === v.max_qty ? `${v.min_qty} veículo${v.min_qty > 1 ? 's' : ''}` : `${v.min_qty} a ${v.max_qty}`}</p>
-                <p className="mt-1 font-bold text-gold-300">{fmtBRL(v.monthly)}<span className="text-xs font-normal text-ink-300">/mês</span></p>
-                <p className="text-[11px] text-ink-300">adesão {fmtBRL(v.adhesion)}</p>
-              </div>
-            ))}
-          </div>
-        </motion.div>
-      )}
       {customCats.length > 0 && (
         <p className="mt-8 text-center text-sm text-ink-300">
           {customCats.map((c) => c.name).join(', ')}: <Link to="/simular" className="text-gold-400 underline underline-offset-4">orçamento personalizado</Link>.
@@ -276,8 +258,6 @@ export default function Landing() {
             <Badge tone="gold"><Building2 className="size-3.5" /> Empresas e frotas</Badge>
             <h2 className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl">Gestão de frota com proposta corporativa.</h2>
             <p className="mt-4 text-ink-300">Transportadoras, prestadores de serviço e frotas mistas — carros, motos, caminhonetes e caminhões numa única proposta detalhada por veículo, pronta para o setor de compras.</p>
-            {(() => { const v = (cfg?.volumeOffers ?? []).slice().sort((x, y) => x.monthly - y.monthly)[0]; const c = v && cfg?.categories.find((x) => x.id === v.category_id);
-              return v && c ? <p className="mt-4 rounded-xl border border-gold-500/25 bg-gold-500/[0.06] px-4 py-3 text-sm text-ink-200">{c.name} em frota a partir de <b className="text-gold-300">{fmtBRL(v.monthly)}/mês</b> por veículo ({v.min_qty}+). Clientes XGS recebem a melhor condição elegível, sem acumular descontos.</p> : null; })()}
             <Link to="/simular?tipo=frota" className="focus-ring mt-8 inline-flex h-12 items-center gap-2 rounded-xl bg-white px-6 font-semibold text-black transition hover:bg-ink-100 active:scale-95">Simular para minha frota <ArrowRight className="size-4" /></Link>
           </div>
           <div className="grid grid-cols-2 gap-3">

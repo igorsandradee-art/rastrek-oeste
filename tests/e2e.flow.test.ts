@@ -40,8 +40,8 @@ d('jornada completa do cliente', () => {
     // cache do CDN separado por empresa (x-tenant), evitando servir dados de outro tenant
     expect(r.headers.get('netlify-vary')).toContain('header=x-tenant');
     // prazos por modalidade e faixas de frota chegam ao site
-    expect(r.json.rules.conventional_terms).toEqual([12]);
-    expect(r.json.volumeOffers.length).toBe(7);
+    expect(r.json.rules.conventional_terms).toEqual([12, 24]);
+    expect(r.json.volumeOffers).toBeUndefined(); // tabela de frota não é pública
     cfg = r.json;
     const s = JSON.stringify(cfg);
     expect(s).not.toMatch(/price_cents|equipment_cents|op_monthly|min_margin|pix_key/);

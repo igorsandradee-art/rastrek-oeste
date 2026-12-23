@@ -16,7 +16,7 @@ const TRUCK: [number, number | null, number, number][] = [ // de, até, mensal, 
 ];
 const prices: PriceRule[] = TABLE.flatMap(([c, tier, adh, conv, x12, x24]) => [
   { category_id: c, tier, channel: 'conventional', term_months: 12, adhesion_cents: adh, monthly_cents: conv, active: true },
-  { category_id: c, tier, channel: 'conventional', term_months: 24, adhesion_cents: adh, monthly_cents: conv, active: false },
+  { category_id: c, tier, channel: 'conventional', term_months: 24, adhesion_cents: adh, monthly_cents: conv, active: true },
   { category_id: c, tier, channel: 'xgs', term_months: 12, adhesion_cents: adh, monthly_cents: x12, active: true },
   { category_id: c, tier, channel: 'xgs', term_months: 24, adhesion_cents: adh, monthly_cents: x24, active: true },
 ]);
@@ -29,7 +29,7 @@ const cfg = (over: Partial<PricingConfig> = {}): PricingConfig => ({
     tow_monthly_cents: 2000, premium_op_includes_tow: true, op_monthly_essencial_cents: 1800, op_monthly_premium_cents: 3800,
     tax_bp: 0, commission_bp: 0, reserve_bp: 0, franchise_monthly_cents: 10000, chip_unit_monthly_cents: 890, chip_count: 46, other_fixed_monthly_cents: 10000 },
   categoryCosts: [], discounts: [], discountsEnabled: false, discountStacking: false, maxDiscountBp: 3000, minMarginCents: 3000,
-  maxVehiclesAuto: 49, allowedTerms: [12, 24], conventionalTerms: [12], marginHealthyBp: 2000, marginMinBp: 1000, ...over,
+  maxVehiclesAuto: 49, allowedTerms: [12, 24], conventionalTerms: [12, 24], marginHealthyBp: 2000, marginMinBp: 1000, ...over,
 });
 const q = (items: [string, number][], channel: 'conventional' | 'xgs', term: number, c = cfg(), manualDiscountBp = 0) =>
   priceQuote(c, { items: items.map(([category_id, quantity], i) => ({ key: `k${i}`, category_id, quantity })), channel, term, manualDiscountBp });
@@ -45,8 +45,13 @@ describe('tabela de preços 3.0', () => {
       expect(t('xgs', 24).monthlySavings).toBe(conv - x24);
     });
   }
-  it('convencional não aceita 24 meses; sugere 12', () => {
-    const r = q([[C.carro, 1]], 'conventional', 24);
+  it('convencional 24 meses com os mesmos valores do 12', () => {
+    const t = q([[C.moto, 1]], 'conventional', 24).tiers.essencial;
+    expect([t.adhesion, t.monthly, t.available]).toEqual([12990, 4490, true]);
+    expect(t.contractTotal).toBe(12990 + 4490 * 23); expect(t.internal.status).toBe('healthy');
+  });
+  it('prazo restrito por modalidade (quando configurado) é recusado e sugere alternativa', () => {
+    const r = q([[C.carro, 1]], 'conventional', 24, cfg({ conventionalTerms: [12] }));
     expect(r.tiers.essencial.available).toBe(false); expect(r.tiers.essencial.reason).toBe('invalid_term');
     expect(r.alternativeTerms).toEqual([12]);
   });
@@ -158,7 +163,7 @@ const DB = process.env.E2E_DATABASE_URL;
       expect([k.equipment_cents, k.installation_cents, k.chip_unit_monthly_cents, k.chip_count, k.franchise_monthly_cents, k.other_fixed_monthly_cents, k.tow_monthly_cents, k.op_monthly_essencial_cents, k.op_monthly_premium_cents].map(Number))
         .toEqual([20000, 10000, 890, 46, 10000, 10000, 2000, 1800, 3800]);
       const s = (await c.query(`select conventional_terms, margin_healthy_bp, margin_min_bp, discounts_enabled from tenant_settings ts join tenants t on t.id = ts.tenant_id where t.slug = 'rastrek-oeste'`)).rows[0];
-      expect(s).toEqual({ conventional_terms: [12], margin_healthy_bp: 2000, margin_min_bp: 1000, discounts_enabled: false });
+      expect(s).toEqual({ conventional_terms: [12, 24], margin_healthy_bp: 2000, margin_min_bp: 1000, discounts_enabled: false });
     } finally { await c.end(); }
   });
 });
