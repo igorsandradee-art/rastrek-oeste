@@ -19,7 +19,7 @@ describe('importação de frota', () => {
     const r = parseCSV('placa;categoria;marca;modelo;ano;cor\nXYZ;Carro;Fiat;Uno;2019;Preto\nDEF1G23;Trator;Fiat;Uno;1900;\nABC1D23;Carro;Fiat;Uno;2019;Azul\nABC1D23;Carro;Fiat;Uno;2019;Azul\n');
     const v = validateFleet(r, cats, new Set(['QWE1R23']));
     expect(v[0]).toMatchObject({ line: 2, ok: false, errors: ['placa inválida'] });
-    expect(v[1].errors).toEqual(expect.arrayContaining(['categoria inválida', 'ano inválido', 'cor obrigatória']));
+    expect(v[1].errors).toEqual(expect.arrayContaining(['categoria não atendida: Trator', 'ano inválido', 'cor obrigatória']));
     expect(v[2].ok).toBe(true); expect(v[3].errors).toContain('placa repetida na planilha');
     expect(validateFleet(parseCSV('placa;categoria;marca;modelo;ano;cor\nQWE1R23;Carro;Fiat;Uno;2019;Azul'), cats, new Set(['QWE1R23']))[0].errors).toContain('placa já cadastrada');
   });
