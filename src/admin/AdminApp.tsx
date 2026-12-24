@@ -287,6 +287,41 @@ function Denied({ email }: { email?: string | null }) {
   );
 }
 
+function ForcePasswordChange({ onDone }: { onDone: () => void }) {
+  const toast = useToast(); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState(''); const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pw.length < 10) return toast('error', 'Use pelo menos 10 caracteres.');
+    if (/^(\d)\1+$|^12345/.test(pw)) return toast('error', 'Escolha uma senha menos previsível.');
+    if (pw !== pw2) return toast('error', 'As senhas não conferem.');
+    setBusy(true); const { error } = await supabase.auth.updateUser({ password: pw });
+    if (error) { setBusy(false); return toast('error', error.message); }
+    const r = await supabase.rpc('my_password_change_required'); setBusy(false);
+    if (r.data === true) return toast('error', 'A senha não foi alterada. Tente novamente.');
+    toast('success', 'Senha alterada! Bem-vindo ao painel.'); onDone();
+  };
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-ink-950 p-4">
+      <form onSubmit={save} className="w-full max-w-sm space-y-5 rounded-3xl border border-white/10 bg-ink-900 p-8">
+        <Logo /><h1 className="text-xl font-bold">Troque sua senha provisória</h1>
+        <p className="text-sm text-ink-400">Por segurança, defina uma senha pessoal antes de acessar o painel. Use pelo menos 10 caracteres.</p>
+        <Field label="Nova senha"><Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} /></Field>
+        <Field label="Confirme a nova senha"><Input type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
+        <Button type="submit" loading={busy} className="w-full">Salvar nova senha</Button>
+        <button type="button" onClick={() => supabase.auth.signOut()} className="w-full text-center text-xs text-ink-400 hover:text-white">Sair</button>
+      </form>
+    </div>
+  );
+}
+
+function PasswordGate({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<'checking' | 'required' | 'ok'>('checking');
+  useEffect(() => { supabase.rpc('my_password_change_required').then((r) => setState(r.data === true ? 'required' : 'ok')); }, []);
+  if (state === 'checking') return <div className="flex min-h-screen items-center justify-center"><Spinner className="size-7" /></div>;
+  if (state === 'required') return <ForcePasswordChange onDone={() => location.reload()} />;
+  return <>{children}</>;
+}
+
 function Gate() {
   const { ready, session } = useAdmin();
   const loc = useLocation();
@@ -294,7 +329,7 @@ function Gate() {
   if (!ready) return <div className="flex min-h-screen items-center justify-center"><Spinner className="size-7" /></div>;
   if (!session) return <Login />;
   if (!isAdminEmail(session.user.email)) return <Denied email={session.user.email} />;
-  return <Shell />;
+  return <PasswordGate><Shell /></PasswordGate>;
 }
 
 export default function AdminApp() {

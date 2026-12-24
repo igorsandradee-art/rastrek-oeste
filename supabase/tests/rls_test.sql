@@ -200,3 +200,19 @@ select test.expect_count($$select * from public.tenant_members where user_id = '
 update auth.users set email_confirmed_at = now() where id = '00000000-0000-0000-0000-0000000000f2';
 select test.expect_count($$select * from public.tenant_members where user_id = '00000000-0000-0000-0000-0000000000f2' and role = 'owner' and active$$, 1, 'e-mail oficial confirmado vira proprietário');
 select test.expect_count($$select * from public.platform_admins where user_id = '00000000-0000-0000-0000-0000000000f2'$$, 1, 'e-mail oficial confirmado vira superadmin');
+
+-- ===== Troca obrigatória de senha =====
+reset role;
+update auth.users set encrypted_password = 'hash-provisorio' where id = '00000000-0000-0000-0000-0000000000a1';
+insert into private.password_change_required(user_id, temp_hash) values ('00000000-0000-0000-0000-0000000000a1', 'hash-provisorio') on conflict (user_id) do update set temp_hash = excluded.temp_hash;
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_count($$select 1 where public.my_password_change_required()$$, 1, 'senha provisória exige troca');
+select test.expect_count('select * from public.quotes', 0, 'com senha provisória, nenhum dado da empresa é visível');
+select test.expect_error($$select * from private.password_change_required$$, 'tabela da exigência é privada');
+select test.expect_error($$select public.password_change_pending_for('00000000-0000-0000-0000-0000000000a1')$$, 'função interna não é chamada pelo cliente');
+reset role;
+update auth.users set encrypted_password = 'hash-novo' where id = '00000000-0000-0000-0000-0000000000a1';
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_count($$select 1 where not public.my_password_change_required()$$, 1, 'após trocar a senha a exigência cai sozinha');
+select test.expect_count($$select 1 where public.has_role((select id from public.tenants where slug='rastrek-oeste'), '{owner}')$$, 1, 'acesso restabelecido após a troca');
+reset role;

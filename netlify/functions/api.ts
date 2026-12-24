@@ -63,6 +63,8 @@ async function staff(req: Request, tenantId: string, roles: string[]) {
   // Painel exclusivo: somente o e-mail do proprietário (ADMIN_EMAIL) tem acesso administrativo.
   const allowed = (process.env.ADMIN_EMAIL ?? 'rastrekoeste@gmail.com').toLowerCase();
   if ((u.data.user.email ?? '').toLowerCase() !== allowed) throw new HttpError(403, 'Acesso restrito ao proprietário');
+  const pend = await db().rpc('password_change_pending_for', { p_user: uid });
+  if (pend.data === true) throw new HttpError(403, 'Troque a senha provisória antes de usar o painel');
   const [m, pa] = await Promise.all([
     db().from('tenant_members').select('role,active').eq('tenant_id', tenantId).eq('user_id', uid).maybeSingle(),
     db().from('platform_admins').select('user_id').eq('user_id', uid).maybeSingle(),
