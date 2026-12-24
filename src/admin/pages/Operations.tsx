@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase';
 import { api } from '@/lib/api';
 import { Button, Field, Input, Modal, Select, Textarea, Switch, Notice, Badge, Spinner, Segmented, useToast } from '@/components/ui';
 import { fmtBRL } from '@/shared/money';
+import { isPlate, normalizePlate } from '@/shared/validators';
 import { buildPixPayload, normalizePixKey } from '@/shared/pix';
 import { DataTable, PageHeader, StatusBadge, Stat, fmtDate, statusText, type Col } from '../components';
 import { useAdmin, useData, ROLE_LABEL } from '../ctx';
@@ -264,7 +265,12 @@ export function VehicleSheet({ v, onClose, onSaved }: { v: any; onClose: () => v
   const save = async () => {
     setBusy(true);
     const keys = ['nickname', 'branch', 'brand_name', 'model_name', 'year', 'color', 'chassis', 'engine', 'tracker_model', 'equipment_imei', 'chip_iccid', 'chip_line', 'chip_company', 'chip_operator', 'odometer_start', 'odometer_exit', 'fipe_code', 'fipe_value_cents', 'timezone', 'expected_kmpl', 'tolerance_pct', 'alerts', 'tech_notes'];
-    const row = Object.fromEntries(keys.map((k) => [k, f[k] ?? null]));
+    const row: any = Object.fromEntries(keys.map((k) => [k, f[k] ?? null]));
+    // Placa: a equipe pode informar (cliente cadastrado no balcão). Com placa/chassi, marca e modelo, o veículo passa a aguardar instalação.
+    const plate = (f.plate ?? '').trim();
+    if (plate && !isPlate(plate)) { setBusy(false); return toast('error', 'Placa inválida (ex.: ABC1D23)'); }
+    row.plate = plate ? normalizePlate(plate) : v.plate ?? null;
+    if (v.status === 'pending_data' && (row.plate || row.chassis) && row.brand_name && row.model_name) row.status = 'pending_install';
     const r = await supabase.from('vehicles').update(row).eq('id', v.id);
     setBusy(false); if (r.error) return toast('error', r.error.code === '23505' ? 'Placa, chassi ou IMEI já usado em outro veículo' : r.error.message);
     toast('success', 'Ficha salva'); onSaved();
@@ -278,6 +284,7 @@ export function VehicleSheet({ v, onClose, onSaved }: { v: any; onClose: () => v
         {edit && <Button loading={busy} onClick={save}>Salvar ficha</Button>}</>}>
       <fieldset disabled={!edit} className="space-y-5">
         <div><p className="mb-2 text-sm font-semibold text-gold-300">Veículo</p><div className="grid gap-3 sm:grid-cols-4">
+          <Field label="Placa"><Input value={f.plate ?? ''} disabled={!!v.plate && v.status !== 'pending_data'} onChange={(e) => setF({ ...f, plate: e.target.value.toUpperCase() })} /></Field>
           <Field label="Apelido"><Input value={f.nickname ?? ''} onChange={txt('nickname')} /></Field><Field label="Filial"><Input value={f.branch ?? ''} onChange={txt('branch')} /></Field>
           <Field label="Marca"><Input value={f.brand_name ?? ''} onChange={txt('brand_name')} /></Field><Field label="Modelo"><Input value={f.model_name ?? ''} onChange={txt('model_name')} /></Field>
           <Field label="Ano"><Input type="number" value={f.year ?? ''} onChange={num('year')} /></Field><Field label="Cor"><Input value={f.color ?? ''} onChange={txt('color')} /></Field>

@@ -345,7 +345,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
     ]);
     const customer = q.customer_id ? (await sb.from('customers').select('person_type,name,trade_name,document,responsible_name,responsible_document,email,phone,address_zip,address_street,address_number,address_complement,address_district,address_city,address_state').eq('id', q.customer_id).single()).data : null;
     sensitive = {
-      customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [], due_day: q.contract_data?.due_day ?? null,
+      customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [], due_day: q.contract_data?.due_day ?? null, quote_phone: onlyDigits(q.whatsapp),
       pix: s.pix_key ? { key: s.pix_key, key_type: s.pix_key_type, beneficiary: s.pix_beneficiary, city: s.pix_city, instructions: s.pix_instructions } : null,
     };
   }

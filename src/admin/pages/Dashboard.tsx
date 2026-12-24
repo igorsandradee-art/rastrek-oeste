@@ -157,8 +157,10 @@ export default function Dashboard() {
             {can('owner', 'financial') && <Stat label="Lucro mensal" value={fmtBRL(t.profitMonthly)} hint="estimado" icon={<BadgeCheck className="size-4" />} tone={t.profitMonthly >= 0 ? 'green' : 'amber'} />}
           </Section>
           {(() => {
-            const pend = ([['Comprovantes a conferir', t.proofs, '/admin/pagamentos'], ['Validações de parceiro', t.pendingValidations, '/admin/validacoes'], ['Frotas aguardando aprovação', t.fleetPending, '/admin/orcamentos'],
-              ['Instalações a agendar', t.toSchedule, '/admin/instalacoes'], ['Veículos sem cadastro', t.pendingData, '/admin/veiculos'], ['Atendimentos em aberto', t.ticketsOpen, '/admin/tickets']] as const).filter(([, n]) => n > 0);
+            const pend = ([[['Comprovante a conferir', 'Comprovantes a conferir'], t.proofs, '/admin/pagamentos'], [['Validação de parceiro', 'Validações de parceiro'], t.pendingValidations, '/admin/validacoes'],
+              [['Frota aguardando aprovação', 'Frotas aguardando aprovação'], t.fleetPending, '/admin/orcamentos'], [['Instalação a agendar', 'Instalações a agendar'], t.toSchedule, '/admin/instalacoes'],
+              [['Veículo sem cadastro', 'Veículos sem cadastro'], t.pendingData, '/admin/veiculos'], [['Atendimento em aberto', 'Atendimentos em aberto'], t.ticketsOpen, '/admin/tickets']] as const)
+              .filter(([, n]) => n > 0).map(([w, n, to]) => [n === 1 ? w[0] : w[1], n, to] as const);
             return (
               <Card className="p-5">
                 <p className="mb-3 font-semibold">Pendências prioritárias</p>

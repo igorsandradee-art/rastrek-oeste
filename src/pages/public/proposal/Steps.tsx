@@ -57,7 +57,7 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
       name: c?.name ?? (p.quote.customer_type !== 'pf' ? p.quote.company_name ?? '' : p.quote.contact_name), trade_name: c?.trade_name ?? p.quote.trade_name ?? '', document: c?.document ?? '',
       responsible_name: c?.responsible_name ?? p.quote.responsible_name ?? p.quote.contact_name ?? '', responsible_document: c?.responsible_document ?? '',
       birth_date: c?.birth_date ?? '', gender: c?.gender ?? '', country: c?.country ?? 'BR', landline: c?.landline ?? '',
-      email: c?.email ?? '', phone: c?.phone ?? '', address_zip: c?.address_zip ?? '', address_street: c?.address_street ?? '', address_number: c?.address_number ?? '',
+      email: c?.email ?? '', phone: c?.phone ?? p.sensitive?.quote_phone ?? '', address_zip: c?.address_zip ?? '', address_street: c?.address_street ?? '', address_number: c?.address_number ?? '',
       address_complement: c?.address_complement ?? '', address_district: c?.address_district ?? '', address_city: c?.address_city ?? p.quote.city ?? '', address_state: c?.address_state ?? 'BA',
     };
     // Retomada: rascunho salvo neste aparelho (sem documentos sensíveis além do que o próprio cliente digitou).

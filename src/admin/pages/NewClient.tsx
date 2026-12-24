@@ -11,13 +11,13 @@ import { maskPhone, maskDoc, onlyDigits, isCPF, isCNPJ, isEmail, normalizePhone 
 import { composeTier, normalizeSelection, type Selection } from '@/shared/pricing';
 import { DUE_DAYS } from '@/shared/billing';
 import type { PublicConfig, Company } from '@/lib/types';
-import { PageHeader } from '../components';
+import { PageHeader, statusText } from '../components';
 import { useAdmin } from '../ctx';
 
 const STEPS = ['Cliente', 'Veículos', 'Planos e prazo', 'Vencimento', 'Orçamento e contrato', 'Pagamento', 'Instalação'];
 type Person = Record<string, string>;
 type Item = { category_id: string; quantity: number; premium: number };
-interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number }
+interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string }
 const EMPTY: Person = { name: '', trade_name: '', document: '', responsible_name: '', responsible_document: '', birth_date: '', email: '', phone: '', address_zip: '', address_street: '', address_number: '', address_complement: '', address_district: '', address_city: '', address_state: 'BA' };
 const company = (name: string): Company => ({ name, slogan: null, about: null, whatsapp: null, email: null, phone: null, city: null, state: null, instagram: null, website: null, logo_url: null, logo_light_url: null });
 
@@ -42,10 +42,11 @@ export default function NewClient() {
   const key = `rk_novo_cliente_${tenant?.id}`;
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [d, setD] = useState<Draft>(() => {
-    try { const x = JSON.parse(localStorage.getItem(key) || 'null'); if (x && !quoteId) return x; } catch { /* sem rascunho */ }
+    try { const x = JSON.parse(localStorage.getItem(key) || 'null'); if (x && (!quoteId || x.quoteId === quoteId)) return x; } catch { /* sem rascunho */ }
     return { pt: 'pf', person: { ...EMPTY }, items: [{ category_id: '', quantity: 1, premium: 0 }], term: 12, due: null, step: 0 };
   });
   const [err, setErr] = useState<Record<string, string>>({});
+  const [hold, setHold] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [prices, setPrices] = useState<any>(null);
   const [q, setQ] = useState<any>(null); const [link, setLink] = useState<string | null>(null); const [contract, setContract] = useState<any>(null);
@@ -56,7 +57,7 @@ export default function NewClient() {
   const setP = (k: string) => (e: any) => set({ person: { ...p, [k]: e.target.value } });
 
   useEffect(() => { if (tenant) api<PublicConfig>(`config?tenant=${tenant.slug}`).then(setCfg).catch((e) => toast('error', e.message)); }, [tenant?.slug]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!quoteId) try { localStorage.setItem(key, JSON.stringify(d)); } catch { /* indisponível */ } }, [d, key, quoteId]);
+  useEffect(() => { if (!quoteId || d.quoteId === quoteId) try { localStorage.setItem(key, JSON.stringify(d)); } catch { /* indisponível */ } }, [d, key, quoteId]);
 
   // Retomada pelo orçamento: carrega situação do contrato, pagamentos e instalação.
   const reload = async (id = quoteId) => {
@@ -118,24 +119,32 @@ export default function NewClient() {
     try { const r = await fetch(`https://viacep.com.br/ws/${onlyDigits(cep)}/json/`).then((x) => x.json()); if (!r.erro) set({ person: { ...p, address_zip: cep, address_street: r.logradouro || p.address_street, address_district: r.bairro || p.address_district, address_city: r.localidade || p.address_city, address_state: r.uf || p.address_state } }); } catch { /* manual */ }
   };
 
+  // Contratação: pedido do contrato + dados do cliente. Se a proteção financeira pedir aprovação (margem/frota),
+  // o rascunho continua salvo e o assistente mostra o motivo e o botão para continuar depois da aprovação.
+  const finish = async (id: string, status = 'not_started') => {
+    try {
+      if (status === 'not_started') await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'request_contract', term: d.term, selection: sel } });
+      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: d.due,
+        person: { ...p, document: onlyDigits(p.document), responsible_document: onlyDigits(p.responsible_document), phone: onlyDigits(p.phone), address_zip: onlyDigits(p.address_zip), birth_date: pj ? null : p.birth_date } } });
+      setHold(null); set({ quoteId: undefined }); localStorage.removeItem(key); return true;
+    } catch (e: any) { setHold(e.message); return false; }
+  };
   const generate = async () => {
     setBusy('gen');
     let id = quoteId;
     try {
-      const person = { ...p, document: onlyDigits(p.document), responsible_document: onlyDigits(p.responsible_document), phone: onlyDigits(p.phone), address_zip: onlyDigits(p.address_zip), birth_date: pj ? null : p.birth_date };
       const body = { tenant_id: tenant!.id, customer_type: d.pt, contact_name: pj ? p.responsible_name : p.name, company_name: pj ? p.name : undefined, trade_name: pj ? p.trade_name || undefined : undefined,
         responsible_name: pj ? p.responsible_name : undefined, document: onlyDigits(p.document), whatsapp: onlyDigits(p.phone), email: p.email, city: p.address_city, term: d.term,
         items: items.map(({ category_id, quantity }) => ({ category_id, quantity })), selection: sel };
       const r = await api<{ token: string; id: string; code: string }>('admin/quote', { auth: true, body });
       id = r.id; setLink(`${location.origin}/p/${r.token}`);
-      setParams({ q: r.id }); localStorage.removeItem(key);
+      set({ quoteId: r.id }); setParams({ q: r.id });
       await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: r.id, action: 'set_plan', term: d.term, selection: sel } });
-      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: r.id, action: 'request_contract', term: d.term, selection: sel } });
-      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: r.id, action: 'submit_contract_data', person_type: d.pt, due_day: d.due, person } });
-      toast('success', `Orçamento ${r.code} gerado com o cadastro completo.`);
+      if (await finish(r.id)) toast('success', `Orçamento ${r.code} gerado com o cadastro completo.`);
     } catch (e: any) { toast('error', e.message); }
     finally { setBusy(null); if (id) await reload(id); }
   };
+  const resume = async () => { setBusy('resume'); try { if (await finish(q.id, q.contract_status)) toast('success', 'Contrato preparado.'); } finally { setBusy(null); await reload(q.id); } };
   const newLink = async () => {
     try { const r = await api<{ token: string }>('admin/link', { auth: true, body: { tenant_id: tenant!.id, quote_id: q.id } }); setLink(`${location.origin}/p/${r.token}`); return `${location.origin}/p/${r.token}`; }
     catch (e: any) { toast('error', e.message); return null; }
@@ -262,7 +271,14 @@ export default function NewClient() {
               <div><p className="text-xs text-ink-400">Mensalidade</p><p className="text-lg font-bold text-gold-300">{fmtBRL(q.monthly_total_cents ?? 0)}</p></div>
               <div><p className="text-xs text-ink-400">Total do contrato</p><p className="text-lg font-bold">{fmtBRL(q.contract_total_cents ?? 0)}</p></div>
             </div>
-            {contract?.error && <Notice tone="warn">{contract.error}</Notice>}
+            {['not_started', 'data_pending'].includes(q.contract_status) && (
+              <Notice tone="warn" title="Contrato ainda não preparado">
+                <p>{hold ?? 'Faltam o pedido de contratação e os dados do cliente.'}</p>
+                <p className="mt-1 text-xs text-ink-300">Se for aprovação de margem ou de frota, o proprietário aprova em "Abrir orçamento" e depois clica em Continuar contratação. O rascunho fica salvo.</p>
+                <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" loading={busy === 'resume'} onClick={resume}>Continuar contratação</Button>
+                  <Button size="sm" variant="dark" onClick={() => nav(`/admin/orcamentos/${q.id}`)}>Abrir orçamento</Button></div>
+              </Notice>)}
+            {contract?.error && !['not_started', 'data_pending'].includes(q.contract_status) && <Notice tone="warn">{contract.error}</Notice>}
             {contract?.contract ? <Notice tone={contract.contract.status === 'accepted' ? 'success' : 'info'} title={contract.contract.status === 'accepted' ? 'Contrato aceito pelo cliente' : 'Contrato gerado — aguardando aceite do cliente'}>Código de validação {contract.contract.validation_code}. O aceite é feito pelo próprio cliente, no link da proposta.</Notice>
               : contract?.preview && <Notice tone="warn" title="Prévia do contrato">Modelo v{contract.preview.template.version} {contract.preview.template.status === 'approved' ? 'aprovado' : 'em rascunho, sem aprovação jurídica'}. O contrato definitivo só é emitido com um modelo aprovado.{contract.preview.required_missing.length > 0 && ` Campos ausentes: ${contract.preview.required_missing.join(', ')}.`}</Notice>}
             <div className="flex flex-wrap gap-2">
@@ -279,7 +295,7 @@ export default function NewClient() {
               : !adhesion ? <Notice tone="warn">Cobrança da adesão ainda não gerada.</Notice>
                 : adhesion.status === 'approved' ? <Notice tone="success" title="Adesão paga">{fmtBRL(adhesion.amount_cents)} confirmados.</Notice> : (
                   <div className="space-y-3">
-                    <p className="text-sm">Adesão: <b>{fmtBRL(adhesion.amount_cents)}</b> — situação: {adhesion.status}</p>
+                    <p className="text-sm">Adesão: <b>{fmtBRL(adhesion.amount_cents)}</b> — situação: {statusText('payment_status', adhesion.status)}</p>
                     <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={bankOk} onChange={(e) => setBankOk(e.target.checked)} />Confirmo que o valor entrou na conta bancária da empresa.</label>
                     <Button variant="success" disabled={!bankOk} loading={busy === 'pay'} onClick={() => approvePayment(adhesion.id)}>Registrar pagamento</Button>
                   </div>
