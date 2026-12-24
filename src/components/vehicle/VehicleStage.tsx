@@ -41,7 +41,7 @@ function TowTruck() {
 }
 
 /** Essencial: o veículo entra suavemente. Premium: guincho transportando o mesmo modelo. */
-export function VehicleStage({ vehicle, mode, className }: { vehicle: StageVehicle; mode: 'essencial' | 'premium'; className?: string }) {
+export function VehicleStage({ vehicle, mode, className, towImage }: { vehicle: StageVehicle; mode: 'essencial' | 'premium'; className?: string; towImage?: string | null }) {
   const reduce = useReducedMotion();
   const kind = normalizeKind(vehicle.kind);
   return (
@@ -61,11 +61,15 @@ export function VehicleStage({ vehicle, mode, className }: { vehicle: StageVehic
       ) : (
         <motion.div key={`p-${vehicle.name}`} className="absolute bottom-3 left-1/2 h-[86%] w-[96%] max-w-[480px]"
           initial={{ x: '-160%', opacity: 0 }} animate={{ x: '-50%', opacity: 1 }} transition={{ type: 'spring', stiffness: 45, damping: 15, mass: 1.3 }}>
-          <div className="absolute inset-0"><TowTruck /></div>
-          {/* mesmo veículo sobre a plataforma */}
-          <div className="absolute bottom-[30%] left-[4%] h-[52%] w-[62%]">
-            <VehicleImage src={vehicle.image_url} kind={kind} alt={`${vehicle.name} no guincho`} className="h-full w-full" showTag={false} />
-          </div>
+          {towImage ? (
+            <img src={towImage} alt="Guincho do plano Premium (imagem ilustrativa)" className="h-full w-full object-contain" loading="lazy" />
+          ) : (<>
+            <div className="absolute inset-0"><TowTruck /></div>
+            {/* mesmo veículo sobre a plataforma */}
+            <div className="absolute bottom-[30%] left-[4%] h-[52%] w-[62%]">
+              <VehicleImage src={vehicle.image_url} kind={kind} alt={`${vehicle.name} no guincho`} className="h-full w-full" showTag={false} />
+            </div>
+          </>)}
         </motion.div>
       )}
       {!vehicle.image_url && <span className="absolute right-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-ink-300">Imagem ilustrativa</span>}

@@ -1,7 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
 import { deliverOutbox } from './_lib/email';
-import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview } from './_lib/quotes';
+import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview, staffAction, quoteContractPreview, isDemoTenant } from './_lib/quotes';
 import { priceQuote, channelFor } from '../../src/shared/pricing';
 
 export const config = { path: '/api/*' };
@@ -14,7 +14,7 @@ async function publicConfig(req: Request) {
     sb.from('tenant_settings').select('*').eq('tenant_id', t).single(),
     sb.from('vehicle_categories').select('id,slug,name,kind,pricing_mode,premium_enabled,generic_image_url,sort').eq('tenant_id', t).eq('active', true).order('sort'),
     sb.from('vehicle_brands').select('id,name,logo_url').eq('tenant_id', t).eq('active', true).order('name'),
-    sb.from('vehicle_models').select('id,brand_id,category_id,name,year_from,year_to,image_url').eq('tenant_id', t).eq('active', true).order('name'),
+    sb.from('vehicle_models').select('id,brand_id,category_id,name,generation,year_from,year_to,image_url').eq('tenant_id', t).eq('active', true).order('name'),
     sb.from('price_rules').select('category_id,tier,channel,term_months,monthly_cents,adhesion_cents').eq('tenant_id', t).eq('active', true),
     sb.from('benefits').select('scope,title,description,conditional,condition_note,icon,sort').eq('tenant_id', t).eq('active', true).order('sort'),
     sb.from('campaigns').select('name,headline,description,starts_at,ends_at').eq('tenant_id', t).eq('active', true),
@@ -41,7 +41,7 @@ async function publicConfig(req: Request) {
   const campaign = ((campaigns.data ?? []) as any[]).find((c) => (!c.starts_at || new Date(c.starts_at) <= now) && (!c.ends_at || new Date(c.ends_at) >= now)) ?? null;
   return json({
     tenant: { slug: tenant.slug, name: tenant.name },
-    company: { name: st.brand_name, slogan: st.slogan, about: st.about_text, whatsapp: st.whatsapp, email: st.email, phone: st.phone, address: st.address,
+    company: { tow_image_url: st.tow_image_url ?? null, tow_image_credit: st.tow_image_credit ?? null, name: st.brand_name, slogan: st.slogan, about: st.about_text, whatsapp: st.whatsapp, email: st.email, phone: st.phone, address: st.address,
       city: st.city, state: st.state, instagram: st.instagram, website: st.website, logo_url: st.logo_url, logo_light_url: st.logo_light_url,
       legal_name: (tenant as any).legal_name ?? null, document: (tenant as any).document ?? null },
     rules: { allowed_terms: st.allowed_terms, conventional_terms: st.conventional_terms ?? st.allowed_terms, default_term: st.default_term, partner_validation_hours: st.partner_validation_hours,
@@ -62,7 +62,7 @@ async function staff(req: Request, tenantId: string, roles: string[]) {
   const uid = u.data.user.id;
   // Painel exclusivo: somente o e-mail do proprietário (ADMIN_EMAIL) tem acesso administrativo.
   const allowed = (process.env.ADMIN_EMAIL ?? 'rastrekoeste@gmail.com').toLowerCase();
-  if ((u.data.user.email ?? '').toLowerCase() !== allowed) throw new HttpError(403, 'Acesso restrito ao proprietário');
+  if ((u.data.user.email ?? '').toLowerCase() !== allowed && !(await isDemoTenant(tenantId))) throw new HttpError(403, 'Acesso restrito ao proprietário');
   const pend = await db().rpc('password_change_pending_for', { p_user: uid });
   if (pend.data === true) throw new HttpError(403, 'Troque a senha provisória antes de usar o painel');
   const [m, pa] = await Promise.all([
@@ -107,6 +107,14 @@ async function adminRoute(req: Request, path: string) {
     const r = await createQuote(tenant, input, { manual: { user_id: who.uid, manualDiscountBp: Number(body.manualDiscountBp) || 0,
       overrides: Array.isArray(body.overrides) ? body.overrides : undefined, marginOverride, notes: optStr(body.notes, 2000) ?? undefined } });
     return json(r);
+  }
+  if (path === 'admin/act') {
+    await staff(req, tenantId, ['owner', 'commercial']);
+    return json(await staffAction(tenantId, str(body.quote_id, 40), body, { ip_hash: ipHash(clientIp(req)), user_agent: req.headers.get('user-agent') ?? '' }));
+  }
+  if (path === 'admin/quote-contract') {
+    await staff(req, tenantId, ['owner', 'commercial', 'financial']);
+    return json(await quoteContractPreview(tenantId, str(body.quote_id, 40)));
   }
   if (path === 'admin/contract-preview') {
     await staff(req, tenantId, ['owner']);

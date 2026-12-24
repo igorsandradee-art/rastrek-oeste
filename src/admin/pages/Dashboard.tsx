@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Handshake, BadgeCheck, Wallet, Wrench, Car, TrendingUp, PiggyBank, Clock, AlertTriangle, Receipt, Boxes, LifeBuoy } from 'lucide-react';
+import { FileText, Handshake, BadgeCheck, Wallet, Wrench, Car, TrendingUp, PiggyBank, Clock, AlertTriangle, Receipt, Boxes, LifeBuoy, UserPlus, FilePlus2, FileSignature } from 'lucide-react';
 import { franchiseTotal } from '@/shared/pricing';
 import { supabase } from '@/lib/supabase';
 import { Card, Spinner, Segmented, Notice } from '@/components/ui';
@@ -136,10 +136,41 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Visão geral" subtitle="Propostas, contratos e recebimentos reais aparecem separados. Valores estimados são marcados como tal."
-        actions={<Segmented value={range} onChange={setRange} options={[{ value: 30, label: '30 dias' }, { value: 90, label: '90 dias' }, { value: 365, label: '12 meses' }]} />} />
+      <PageHeader title="Início" actions={<Segmented value={range} onChange={setRange} options={[{ value: 30, label: '30 dias' }, { value: 90, label: '90 dias' }, { value: 365, label: '12 meses' }]} />} />
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {([['Novo cliente', '/admin/novo-cliente', UserPlus, ['owner', 'commercial']], ['Novo orçamento', '/admin/orcamentos/novo', FilePlus2, ['owner', 'commercial']],
+          ['Gerar contrato', '/admin/contratos', FileSignature, ['owner', 'commercial', 'financial']], ['Registrar pagamento', '/admin/pagamentos', Wallet, ['owner', 'financial']]] as const)
+          .filter(([, , , r]) => can(...(r as any))).map(([l, to, I], i) => (
+            <Link key={l} to={to} className={`focus-ring flex items-center gap-3 rounded-2xl border p-4 font-semibold transition hover:-translate-y-0.5 ${i === 0 ? 'border-gold-500/60 bg-gold-500 text-black' : 'border-white/10 bg-ink-900 hover:border-gold-500/50'}`}>
+              <I className="size-5 shrink-0" /><span className="text-sm sm:text-base">{l}</span>
+            </Link>
+          ))}
+      </div>
       {quotes.loading || !t ? <div className="flex justify-center p-20"><Spinner /></div> : (
         <div className="space-y-6">
+          <Section title="Resumo">
+            <Stat label="Clientes ativos" value={t.activeClients} icon={<Car className="size-4" />} tone="green" />
+            <Stat label="Veículos ativos" value={t.activeVehicles} hint={t.pendingInstall + t.pendingData ? `${t.pendingInstall + t.pendingData} aguardando` : undefined} icon={<Car className="size-4" />} />
+            <Stat label="Receita no período" value={fmtBRL(t.receivedPeriod)} hint={`Recorrente: ${fmtBRL(t.mrr)}/mês`} icon={<Wallet className="size-4" />} tone="gold" />
+            <Stat label="Inadimplência" value={fmtBRL(t.overdueAmount)} hint={`${t.overdueCount} vencido(s)`} icon={<AlertTriangle className="size-4" />} tone={t.overdueCount ? 'amber' : undefined} />
+            {can('owner', 'financial') && <Stat label="Despesas/mês" value={fmtBRL(t.expenses)} hint="estimado" icon={<Receipt className="size-4" />} />}
+            {can('owner', 'financial') && <Stat label="Lucro mensal" value={fmtBRL(t.profitMonthly)} hint="estimado" icon={<BadgeCheck className="size-4" />} tone={t.profitMonthly >= 0 ? 'green' : 'amber'} />}
+          </Section>
+          {(() => {
+            const pend = ([['Comprovantes a conferir', t.proofs, '/admin/pagamentos'], ['Validações de parceiro', t.pendingValidations, '/admin/validacoes'], ['Frotas aguardando aprovação', t.fleetPending, '/admin/orcamentos'],
+              ['Instalações a agendar', t.toSchedule, '/admin/instalacoes'], ['Veículos sem cadastro', t.pendingData, '/admin/veiculos'], ['Atendimentos em aberto', t.ticketsOpen, '/admin/tickets']] as const).filter(([, n]) => n > 0);
+            return (
+              <Card className="p-5">
+                <p className="mb-3 font-semibold">Pendências prioritárias</p>
+                {pend.length ? <div className="flex flex-wrap gap-2 text-sm">{pend.map(([l, n, to]) => (
+                  <Link key={l} to={to} className="focus-ring inline-flex items-center gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-amber-100 transition hover:border-gold-500/50"><span className="font-semibold">{n}</span>{l}</Link>
+                ))}</div> : <p className="text-sm text-ink-400">Nenhuma pendência no momento.</p>}
+              </Card>
+            );
+          })()}
+          <details className="group">
+            <summary className="cursor-pointer list-none text-sm font-semibold text-ink-300 hover:text-white"><span className="group-open:hidden">Ver indicadores detalhados ›</span><span className="hidden group-open:inline">Ocultar indicadores detalhados</span></summary>
+            <div className="mt-6 space-y-6">
           <Section title="Comercial">
             <Stat label="Propostas no período" value={q.length} hint={`${negotiating} em negociação`} icon={<FileText className="size-4" />} />
             <Stat label="Conversão" value={q.length ? fmtPct(Math.round((won / q.length) * 10000)) : '—'} hint={`${won} fechadas no período`} icon={<TrendingUp className="size-4" />} tone="gold" />
@@ -164,17 +195,6 @@ export default function Dashboard() {
             <Stat label="Veículos aguardando" value={t.pendingInstall + t.pendingData} hint={`${t.pendingData} sem cadastro · ${t.pendingInstall} a instalar`} icon={<Car className="size-4" />} />
             <Stat label="Tickets abertos" value={t.ticketsOpen} hint={t.ticketsLate ? `${t.ticketsLate} com prazo vencido` : 'nenhum atrasado'} icon={<LifeBuoy className="size-4" />} tone={t.ticketsLate ? 'amber' : undefined} />
           </Section>
-          <Card className="p-5">
-            <p className="mb-3 font-semibold">Pendências</p>
-            <div className="flex flex-wrap gap-2 text-sm">
-              {([['Comprovantes a conferir', t.proofs, '/admin/pagamentos'], ['Validações de parceiro', t.pendingValidations, '/admin/validacoes'], ['Frotas aguardando aprovação', t.fleetPending, '/admin/orcamentos'],
-                ['Instalações a agendar', t.toSchedule, '/admin/instalacoes'], ['Cadastros de veículos pendentes', t.pendingData, '/admin/veiculos'], ['Tickets em aberto', t.ticketsOpen, '/admin/tickets']] as const).map(([l, n, to]) => (
-                <Link key={l} to={to} className={`focus-ring inline-flex items-center gap-2 rounded-xl border px-3 py-2 transition hover:border-gold-500/50 ${n ? 'border-amber-400/30 bg-amber-400/10 text-amber-100' : 'border-white/10 text-ink-300'}`}>
-                  <span className="font-semibold">{n}</span>{l}
-                </Link>
-              ))}
-            </div>
-          </Card>
           {can('owner', 'financial') && (() => {
             const al: string[] = [];
             if (t.capitalAvail > 0 && t.capitalNeeded > t.capitalAvail) al.push(`Capital insuficiente: instalações pendentes exigem ${fmtBRL(t.capitalNeeded)}, disponível ${fmtBRL(t.capitalAvail)}.`);
@@ -193,6 +213,8 @@ export default function Dashboard() {
               ]} />
             </Card>
           </div>
+            </div>
+          </details>
         </div>
       )}
     </div>

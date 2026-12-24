@@ -13,7 +13,9 @@ const SECTIONS: Record<string, { title: string; fields: FieldDef[] }> = {
     { key: 'brand_name', label: 'Nome da marca', type: 'text', required: true }, { key: 'slogan', label: 'Slogan', type: 'text' },
     { key: 'about_text', label: 'Apresentação institucional', type: 'textarea' },
     { key: 'logo_light_url', label: 'Logo para fundo escuro (site/propostas)', type: 'image', bucket: 'branding', hint: 'Sem logo, usamos o emblema oficial extraído do arquivo .cdr.' },
-    { key: 'logo_url', label: 'Logo para fundo claro', type: 'image', bucket: 'branding' }] },
+    { key: 'logo_url', label: 'Logo para fundo claro', type: 'image', bucket: 'branding' },
+    { key: 'tow_image_url', label: 'Foto do guincho (plano Premium)', type: 'image', bucket: 'branding', hint: 'Use somente foto própria ou licenciada. Sem foto, o site mostra a ilustração do guincho.' },
+    { key: 'tow_image_credit', label: 'Origem/licença da foto do guincho', type: 'text' }] },
   contact: { title: 'Contato', fields: [
     { key: 'whatsapp', label: 'WhatsApp comercial (com DDD)', type: 'text', hint: 'Somente números, ex.: 77999990000' }, { key: 'phone', label: 'Telefone', type: 'text' },
     { key: 'email', label: 'E-mail comercial', type: 'text' }, { key: 'instagram', label: 'Instagram', type: 'text' }, { key: 'website', label: 'Site', type: 'text' },

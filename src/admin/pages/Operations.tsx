@@ -1,5 +1,6 @@
 // Operação: tickets, estoque, e-mails, ficha do veículo, importação de frota, cobrança e ficha do cliente.
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Plus, Upload, Download, Copy, Send, Paperclip, RefreshCw, FileSpreadsheet } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { api } from '@/lib/api';
@@ -359,7 +360,7 @@ export function FleetImport({ onClose, onDone }: { onClose: () => void; onDone: 
 // ================= FICHA DO CLIENTE =================
 export function CustomerSheet({ c, onClose }: { c: any; onClose: () => void }) {
   const { can } = useAdmin();
-  const [d, setD] = useState<any | null>(null); const [tab, setTab] = useState<'resumo' | 'veiculos' | 'pagamentos' | 'historico'>('resumo');
+  const [d, setD] = useState<any | null>(null); const [tab, setTab] = useState<'resumo' | 'contratos' | 'veiculos' | 'pagamentos' | 'historico'>('resumo'); const go = useNavigate();
   useEffect(() => {
     (async () => {
       const [quotes, vehicles, payments, tickets] = await Promise.all([
@@ -370,8 +371,11 @@ export function CustomerSheet({ c, onClose }: { c: any; onClose: () => void }) {
       ]);
       const ids = (quotes.data ?? []).map((q: any) => q.id);
       const fin = can('owner', 'financial') && ids.length ? (await supabase.from('quote_financials').select('quote_id,snapshot').in('quote_id', ids)).data ?? [] : [];
+      const [contracts, installs] = ids.length ? await Promise.all([
+        supabase.from('contracts').select('quote_id,status,validation_code,template_version,accepted_at').in('quote_id', ids).then((r) => r.data ?? []),
+        supabase.from('installations').select('quote_id,status,scheduled_date,scheduled_time').in('quote_id', ids).then((r) => r.data ?? [])]) : [[], []];
       const events = ids.length ? (await supabase.from('quote_events').select('type,message,created_at').in('quote_id', ids).order('created_at', { ascending: false }).limit(200)).data ?? [] : [];
-      setD({ quotes: quotes.data ?? [], vehicles: vehicles.data ?? [], payments: payments.data ?? [], tickets: tickets.data ?? [], fin, events });
+      setD({ quotes: quotes.data ?? [], vehicles: vehicles.data ?? [], payments: payments.data ?? [], tickets: tickets.data ?? [], fin, events, contracts, installs });
     })();
   }, [c.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const won = d?.quotes.filter((q: any) => q.contract_status === 'accepted') ?? [];
@@ -383,7 +387,7 @@ export function CustomerSheet({ c, onClose }: { c: any; onClose: () => void }) {
   return (
     <Modal open onClose={onClose} wide title={c.name}>
       <p className="text-sm text-ink-300">{c.person_type === 'pj' ? 'CNPJ' : 'CPF'} {c.document ?? '—'} · {c.email ?? 'sem e-mail'} · {c.phone ?? ''} · {[c.address_city, c.address_state].filter(Boolean).join('/')}</p>
-      <Segmented className="mt-4" value={tab} onChange={setTab} options={[{ value: 'resumo', label: 'Resumo' }, { value: 'veiculos', label: `Veículos (${d?.vehicles.length ?? 0})` }, { value: 'pagamentos', label: 'Recebimentos' }, { value: 'historico', label: 'Histórico' }]} />
+      <Segmented className="mt-4" value={tab} onChange={setTab} options={[{ value: 'resumo', label: 'Resumo' }, { value: 'contratos', label: `Contratos (${d?.quotes.length ?? 0})` }, { value: 'veiculos', label: `Veículos (${d?.vehicles.length ?? 0})` }, { value: 'pagamentos', label: 'Recebimentos' }, { value: 'historico', label: 'Histórico' }]} />
       {!d ? <Spinner className="mt-6" /> : tab === 'resumo' ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <Stat label="Propostas" value={d.quotes.length} /><Stat label="Contratos aceitos" value={won.length} /><Stat label="Receita contratual" value={fmtBRL(contractual)} />
@@ -393,6 +397,18 @@ export function CustomerSheet({ c, onClose }: { c: any; onClose: () => void }) {
             <Stat label="Lucro estimado" value={fmtBRL(sum('result'))} /><Stat label="Capital necessário" value={fmtBRL(sum('capital'))} />
             <Stat label="Margem média" value={`${(internal.reduce((s: number, x: any) => s + Number(x.marginBp ?? 0), 0) / internal.length / 100).toFixed(1)}%`} /></>}
         </div>
+      ) : tab === 'contratos' ? (
+        <ul className="mt-4 space-y-2 text-sm">{d.quotes.map((q: any) => {
+          const ct = d.contracts.find((x: any) => x.quote_id === q.id); const ins = d.installs.find((x: any) => x.quote_id === q.id);
+          return (
+            <li key={q.id} className="rounded-xl border border-white/10 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono text-xs">{q.code}</span><span className="text-xs text-ink-400">{q.term_months} meses · {fmtBRL(q.monthly_total_cents ?? 0)}/mês</span></div>
+              <p className="mt-1 text-xs text-ink-300">Contrato: {ct ? (ct.status === 'accepted' ? `aceito em ${fmtDate(ct.accepted_at, true)}` : 'aguardando aceite') + ` · v${ct.template_version} · ${ct.validation_code ?? ''}` : 'não emitido'}
+                {' · '}Pagamento: {statusText('payment_status', q.payment_status)}{' · '}Instalação: {ins ? statusText('installation_status', ins.status) : 'não liberada'}</p>
+              <div className="mt-2 flex gap-2"><Button size="sm" variant="dark" onClick={() => go(`/admin/novo-cliente?q=${q.id}`)}>Continuar no fluxo guiado</Button><Button size="sm" variant="ghost" onClick={() => go(`/admin/orcamentos/${q.id}`)}>Abrir orçamento</Button></div>
+            </li>
+          );
+        })}</ul>
       ) : tab === 'veiculos' ? (
         <ul className="mt-4 divide-y divide-white/5 text-sm">{d.vehicles.map((v: any) => <li key={v.id} className="flex justify-between py-2"><span>{v.plate ?? v.nickname ?? 'sem placa'} · {[v.brand_name, v.model_name].filter(Boolean).join(' ')}{v.branch ? ` · ${v.branch}` : ''}</span><StatusBadge group="vehicle_status" value={v.status} /></li>)}</ul>
       ) : tab === 'pagamentos' ? (

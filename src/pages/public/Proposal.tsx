@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Share2, MessageCircle, Check, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper, ArrowRight, Minus, Plus } from 'lucide-react';
+import { Download, Share2, MessageCircle, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper, ArrowRight, Minus, Plus } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { waLink } from '@/lib/config';
+import { JourneyProgress } from '@/components/JourneyProgress';
 import { Logo, BenefitIcon } from '@/components/brand';
 import { Button, Card, Badge, Notice, Spinner, Skeleton, Segmented, Checkbox, useToast, cx } from '@/components/ui';
 import { VehicleStage, FleetComposition } from '@/components/vehicle/VehicleStage';
@@ -14,10 +15,7 @@ import { composeTier, normalizeSelection, type PublicTier, type Selection } from
 import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
 import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, VehicleRegistration, PreContractSummary, verifyKey } from './proposal/Steps';
 
-const TIMELINE = [
-  { k: 'proposal', l: 'Proposta' }, { k: 'contract', l: 'Contrato' }, { k: 'payment', l: 'Pagamento' }, { k: 'installation', l: 'Instalação' }, { k: 'active', l: 'Ativo' },
-];
-const stageIndex = (s: string) => ({ proposal: 0, custom: 0, expired: 0, lost: 0, partner_pending: 1, partner_rejected: 1, contract_data: 1, awaiting_template: 1, contract_accept: 1, payment: 2, payment_review: 2, installation: 3, active: 4 }[s] ?? 0);
+const journeyIndex = (s: string) => ({ proposal: 1, custom: 2, expired: 2, lost: 2, partner_pending: 3, partner_rejected: 3, contract_data: 3, awaiting_template: 4, contract_accept: 4, payment: 5, payment_review: 5, installation: 6, active: 6 }[s] ?? 1);
 type Tiers = { essencial: PublicTier; premium: PublicTier; alternativeTerms: number[] };
 const allPremium = (tt: Tiers): Selection => Object.fromEntries(tt.premium.lines.map((l) => [l.key, l.appliedTier === 'premium' ? l.quantity : 0]));
 
@@ -205,7 +203,7 @@ export default function ProposalPage() {
     catch { toast('error', 'Não foi possível gerar o PDF.'); } finally { setBusy(null); }
   };
   const contractPdf = async () => {
-    try { const { contractPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await contractPdf(p), `Contrato-${q.code}.pdf`); }
+    try { const { contractPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await contractPdf(p, DEMO || p.contracting !== 'real' ? 'DEMONSTRAÇÃO — SEM VALOR' : undefined), `Contrato-${q.code}.pdf`); }
     catch { toast('error', 'Não foi possível gerar o PDF do contrato.'); }
   };
   const share = async () => {
@@ -225,21 +223,7 @@ export default function ProposalPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pt-8">
-        {/* Linha do tempo */}
-        <div className="no-scrollbar -mx-4 mb-8 flex overflow-x-auto px-4">
-          {TIMELINE.map((s, i) => {
-            const cur = stageIndex(stage); const done = i < cur || stage === 'active'; const now = i === cur && stage !== 'active';
-            return (
-              <div key={s.k} className="flex min-w-[96px] flex-1 items-center">
-                <div className="flex flex-col items-center gap-1.5">
-                  <span className={cx('flex size-8 items-center justify-center rounded-full text-xs font-bold transition', done ? 'bg-gold-500 text-black' : now ? 'bg-white text-black ring-4 ring-gold-500/30' : 'bg-ink-800 text-ink-400')}>{done ? <Check className="size-4" /> : i + 1}</span>
-                  <span className={cx('text-xs', done || now ? 'text-white' : 'text-ink-400')}>{s.l}</span>
-                </div>
-                {i < TIMELINE.length - 1 && <div className={cx('mx-1 mb-5 h-0.5 flex-1 rounded', done ? 'bg-gold-500' : 'bg-ink-800')} />}
-              </div>
-            );
-          })}
-        </div>
+        <div className="mb-8"><JourneyProgress current={journeyIndex(stage)} done={stage === 'active'} /></div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -256,7 +240,7 @@ export default function ProposalPage() {
             const it = items[focus] ?? items[0];
             const v = { image_url: it.image_url, kind: it.kind, name: [it.brand_name, it.model_name].filter(Boolean).join(' ') || it.category_name };
             return <>
-              <VehicleStage key={`${focus}-${focusPremium}-${v.name}`} vehicle={v} mode={focusPremium ? 'premium' : 'essencial'} />
+              <VehicleStage key={`${focus}-${focusPremium}-${v.name}`} vehicle={v} mode={focusPremium ? 'premium' : 'essencial'} towImage={p.company.tow_image_url} />
               <p className="mt-2 text-center text-xs text-ink-300">{v.name}: {focusPremium ? 'Premium com assistência de guincho' : 'Essencial — rastreamento e bloqueio'}</p>
             </>;
           })()}
@@ -335,7 +319,7 @@ export default function ProposalPage() {
                 <Summary t={shownMixed} term={editable ? term : q.term_months} benefits={p.benefits} canContract={canContract} onContract={contract} busy={busy === 'request_contract'} saving={saving} />
               </div>
             </div>
-            {DEMO && <div className="mt-5"><Notice tone="warn" title="Versão de demonstração">A contratação e os pagamentos online estão bloqueados. Fale com a equipe pelo WhatsApp para contratar.</Notice></div>}
+            {(p.contracting ? p.contracting === 'blocked' : DEMO) && <div className="mt-5"><Notice tone="warn" title="Versão de demonstração">A contratação e os pagamentos online estão bloqueados. Fale com a equipe pelo WhatsApp para contratar.</Notice></div>}
             {p.benefits.some((b) => b.scope === 'campaign' || b.scope === 'general') && (
               <div className="mt-6 grid gap-3 sm:grid-cols-3">
                 {p.benefits.filter((b) => b.scope === 'campaign' || b.scope === 'general').map((b) => (

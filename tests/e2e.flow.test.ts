@@ -5,7 +5,7 @@ import { pgSupabase } from './helpers/pgSupabase';
 import { __setDb } from '../netlify/functions/_lib/core';
 import handler from '../netlify/functions/api';
 import { deliverOutbox } from '../netlify/functions/_lib/email';
-import { adminContractPreview } from '../netlify/functions/_lib/quotes';
+import { adminContractPreview, staffAction, quoteContractPreview } from '../netlify/functions/_lib/quotes';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/shared/contract';
 
@@ -410,6 +410,32 @@ d('jornada completa do cliente', () => {
     await expect(sb.pool.query(`update contracts set rendered_body='x' where id=$1`, [row.id])).rejects.toThrow(/imutável/);
     await expect(sb.pool.query(`delete from contracts where id=$1`, [row.id])).rejects.toThrow();
     await expect(sb.pool.query(`delete from contract_templates where id=$1`, [ins.rows[0].id])).rejects.toThrow();
+  });
+
+  it('fluxo guiado do administrador: plano, contratação e cadastro sem código do cliente; aceite continua do cliente; empresa real nunca vira demonstração', async () => {
+    const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
+    const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
+    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Davi Ficticio', whatsapp: '77944443333', city: 'Ibotirama', term: 12, consent: true,
+      items: [{ category_id: await cat('carro'), quantity: 2 }, { category_id: await cat('moto'), quantity: 1 }] } });
+    const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
+    const meta = { ip_hash: 'h', user_agent: 'teste' };
+    // empresa real continua bloqueada mesmo se listada por engano como demonstração
+    process.env.BLOCK_CONTRACTING = 'true'; process.env.DEMO_TENANTS = 'rastrek-oeste';
+    await expect(staffAction(tid, qid, { action: 'request_contract', term: 12, selection: { i0: 1, i1: 0 } }, meta)).rejects.toThrow(/bloquead/);
+    process.env.BLOCK_CONTRACTING = 'false'; delete process.env.DEMO_TENANTS;
+    await expect(staffAction(tid, qid, { action: 'accept_contract', agree: true }, meta)).rejects.toThrow(/não permitida/);
+    await expect(staffAction('00000000-0000-0000-0000-000000000000', qid, { action: 'set_plan' }, meta)).rejects.toThrow(/não encontrado/);
+    expect((await staffAction(tid, qid, { action: 'set_plan', term: 24, selection: { i0: 1, i1: 0 } }, meta) as any).plan).toBe('mixed');
+    await staffAction(tid, qid, { action: 'request_contract', term: 24, selection: { i0: 1, i1: 0 } }, meta);
+    const person = { name: 'Davi Ficticio', birth_date: '1985-05-05', document: '52998224725', email: 'davi@exemplo.com', phone: '77944443333', address_zip: '47520000', address_street: 'Rua E', address_number: '5', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
+    await staffAction(tid, qid, { action: 'submit_contract_data', person_type: 'pf', due_day: 5, person }, meta);
+    const q = (await sb.pool.query(`select contract_status, term_months, selected_tier from quotes where id=$1`, [qid])).rows[0];
+    expect([q.term_months, q.selected_tier]).toEqual([24, 'mixed']);
+    expect(['awaiting_acceptance', 'awaiting_template']).toContain(q.contract_status);
+    const pv = await quoteContractPreview(tid, qid);
+    const text = pv.contract?.rendered_body ?? pv.preview!.text;
+    expect(text).toContain('Davi Ficticio'); expect(text).toContain('Plano: Premium'); expect(text).toContain('Plano: Essencial');
+    await expect(quoteContractPreview('00000000-0000-0000-0000-000000000000', qid)).rejects.toThrow();
   });
 
   it('cobrança individual: veículo ativado depois começa a pagar depois (instalação parcial sem prejuízo)', async () => {

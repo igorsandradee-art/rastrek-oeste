@@ -1,10 +1,10 @@
 import type { PublicQuote } from '@/shared/pricing';
 export interface Category { id: string; slug: string; name: string; kind: string; pricing_mode: 'auto' | 'custom'; premium_enabled: boolean; generic_image_url: string | null; sort: number }
 export interface Brand { id: string; name: string; logo_url: string | null }
-export interface Model { id: string; brand_id: string; category_id: string; name: string; year_from: number | null; year_to: number | null; image_url: string | null }
+export interface Model { id: string; brand_id: string; category_id: string; name: string; generation?: string | null; year_from: number | null; year_to: number | null; image_url: string | null }
 export interface Benefit { scope: 'essencial' | 'premium' | 'campaign' | 'general'; title: string; description: string | null; conditional: boolean; condition_note: string | null; icon: string | null; sort: number }
 export interface Partner { id: string; slug: string; name: string; description: string | null; website: string | null; logo_url: string | null; channel: string | null; offers: { id: string; name: string }[] }
-export interface Company { name: string; slogan: string | null; about: string | null; whatsapp: string | null; email: string | null; phone: string | null; address?: string | null; city: string | null; state: string | null; instagram: string | null; website: string | null; logo_url: string | null; logo_light_url: string | null; legal_name?: string | null; document?: string | null }
+export interface Company { name: string; slogan: string | null; about: string | null; whatsapp: string | null; email: string | null; phone: string | null; address?: string | null; city: string | null; state: string | null; instagram: string | null; website: string | null; logo_url: string | null; logo_light_url: string | null; legal_name?: string | null; document?: string | null; tow_image_url?: string | null; tow_image_credit?: string | null }
 export interface PublicConfig {
   tenant: { slug: string; name: string };
   company: Company;
@@ -15,7 +15,7 @@ export interface PublicConfig {
   faqs: { question: string; answer: string }[]; partners: Partner[];
 }
 export interface ProposalItem { id: string; category_id: string; category_slug: string; category_name: string; brand_name: string | null; model_name: string | null; year: number | null; quantity: number; image_url: string | null; is_generic_image: boolean; kind: string; pricing: any }
-export interface Proposal {
+export interface Proposal { contracting?: 'real' | 'demo' | 'blocked';
   quote: {
     code: string; created_at: string; valid_until: string; customer_type: 'pf' | 'pj' | 'frota'; contact_name: string; company_name: string | null; trade_name: string | null;
     responsible_name: string | null; city: string | null; partner_link: string; partner_offer_label: string | null; channel: string; requested_channel: string;

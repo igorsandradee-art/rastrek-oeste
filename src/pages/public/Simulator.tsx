@@ -5,6 +5,8 @@ import { User, Building2, Truck, ArrowLeft, ArrowRight, Plus, Minus, Trash2, Sea
 import { useConfig } from '@/lib/config';
 import { api } from '@/lib/api';
 import { getAttribution } from '@/lib/tracking';
+import { JourneyProgress } from '@/components/JourneyProgress';
+import { modelImage, uniqueModels } from '@/shared/catalog';
 import { Logo } from '@/components/brand';
 import { Button, Field, Input, Checkbox, Notice, Spinner, cx, useToast, Modal } from '@/components/ui';
 import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
@@ -42,7 +44,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
   const hasCatalog = cfg.models.some((m) => m.category_id === it.category_id);
   const valid = !!it.category_id && it.quantity >= 1;
   const name = [it.brand_name, it.model_name].filter(Boolean).join(' ') || cat?.name || 'Veículo';
-  const modelImg = it.model_id ? cfg.models.find((m) => m.id === it.model_id)?.image_url : null;
+  const modelImg = modelImage(cfg.models, it.model_id, it.year);
 
   return (
     <Modal open onClose={onClose} title={initial ? 'Editar veículo' : 'Adicionar veículo'} wide
@@ -89,7 +91,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
                     <Input placeholder="Buscar modelo" value={mq} onChange={(e) => setMq(e.target.value)} className="h-11 pl-9" />
                   </div>
                   <div className="flex max-h-36 flex-wrap gap-2 overflow-y-auto">
-                    {models.map((m) => (
+                    {uniqueModels(models).map((m) => (
                       <button key={m.id} type="button" onClick={() => setIt({ ...it, model_id: m.id, model_name: m.name })}
                         className={cx('focus-ring rounded-lg border px-3 py-1.5 text-sm transition', it.model_id === m.id ? 'border-gold-500 bg-gold-500/15 text-gold-200' : 'border-white/10 hover:border-white/30')}>{m.name}</button>
                     ))}
@@ -137,7 +139,8 @@ export default function Simulator() {
   const toast = useToast();
   const [params] = useSearchParams();
   const startedAt = useRef(Date.now());
-  const [step, setStep] = useState(1); // coleta mínima: começa direto nos dados de contato
+  const [step, setStep] = useState(3); // jornada: começa pelos veículos
+  const [saved] = useState<{ token: string; code: string } | null>(() => { try { const x = JSON.parse(localStorage.getItem('rk_last_proposal') || 'null'); return x && Date.now() - x.at < 30 * 86400000 ? x : null; } catch { return null; } });
   const [dir, setDir] = useState(1);
   const [type, setType] = useState<CustomerType>('pf'); // PF/PJ é escolhido no cadastro da contratação
   const [d, setD] = useState({ contact_name: '', company_name: '', trade_name: '', responsible_name: '', document: '', whatsapp: '', email: '', city: '' });
@@ -188,9 +191,10 @@ export default function Simulator() {
   };
   // Sem parceria divulgada, a etapa "Parcerias" é pulada.
   const skip = (n: number) => n === 0 || (n === 2 && !xgs);
-  const go = (n: number) => { if (n > step && !validate(step)) return; const t = skip(n) ? n + (n > step ? 1 : -1) : n; setDir(t > step ? 1 : -1); setStep(t); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-  const shown = STEPS.filter((_, i) => !skip(i));
-  const shownIdx = shown.indexOf(STEPS[step]);
+  // Ordem da jornada: Veículos → Seus dados → (Parcerias) → Confirmar
+  const ORDER = [3, 1, 2, 4].filter((n) => !skip(n));
+  const pos = ORDER.indexOf(step);
+  const go = (to: 1 | -1) => { const t = ORDER[pos + to]; if (t === undefined) return; if (to > 0 && !validate(step)) return; setDir(to); setStep(t); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   const submit = async () => {
     if (!validate(4)) return;
@@ -206,6 +210,7 @@ export default function Simulator() {
         localStorage.setItem('rk_props', JSON.stringify([{ token: r.token, code: r.code, at: Date.now() }, ...saved].slice(0, 10)));
         sessionStorage.setItem(`rk_v_${r.token}`, onlyDigits(d.whatsapp).slice(-4));
       } catch { /* armazenamento indisponível */ }
+      try { localStorage.setItem('rk_last_proposal', JSON.stringify({ token: r.token, code: r.code, at: Date.now() })); } catch { /* indisponível */ }
       nav(`/p/${r.token}?novo=1`);
     } catch (e: any) { toast('error', e.message); setBusy(false); }
   };
@@ -217,12 +222,17 @@ export default function Simulator() {
       <header className="glass sticky top-0 z-30 border-b border-white/5">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4">
           <Link to="/" className="focus-ring rounded-lg"><Logo /></Link>
-          <span className="text-sm text-ink-300">Etapa {shownIdx + 1} de {shown.length}</span>
+          <span className="text-sm text-ink-300">Simulação gratuita</span>
         </div>
-        <div className="h-1 bg-white/5"><motion.div className="h-full bg-gold-500" animate={{ width: `${((shownIdx + 1) / shown.length) * 100}%` }} transition={{ type: 'spring', stiffness: 120, damping: 20 }} /></div>
+        <div className="mx-auto max-w-3xl px-4 pb-3"><JourneyProgress current={step === 3 ? 0 : 2} /></div>
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-8">
+        {saved && step === 3 && (
+          <Link to={`/p/${saved.token}`} className="focus-ring mb-6 flex items-center justify-between gap-3 rounded-2xl border border-gold-500/40 bg-gold-500/10 px-4 py-3 text-sm">
+            <span>Você tem um orçamento salvo <b className="font-mono">{saved.code}</b></span><span className="font-semibold text-gold-300">Continuar →</span>
+          </Link>
+        )}
         <input tabIndex={-1} autoComplete="off" value={hp} onChange={(e) => setHp(e.target.value)} name="website" className="absolute -left-[9999px] h-0 w-0 opacity-0" aria-hidden />
         <AnimatePresence mode="wait" custom={dir}>
           <motion.section key={step} custom={dir} initial={{ opacity: 0, x: dir * 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: dir * -40 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}>
@@ -286,7 +296,7 @@ export default function Simulator() {
                       return (
                         <motion.div key={it.uid} layout initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 30, height: 0 }}
                           className="flex items-center gap-4 rounded-2xl border border-white/10 bg-ink-900 p-3">
-                          <VehicleImage src={(it.model_id && cfg.models.find((m) => m.id === it.model_id)?.image_url) || c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
+                          <VehicleImage src={modelImage(cfg.models, it.model_id, it.year) || c?.generic_image_url} kind={normalizeKind(c?.kind)} alt={name ?? ''} className="h-14 w-24 shrink-0" showTag={false} />
                           <div className="min-w-0 flex-1">
                             <p className="truncate font-semibold">{name}{it.year ? ` ${it.year}` : ''}</p>
                             <p className="text-sm text-ink-300">{c?.name} · {it.quantity} {it.quantity > 1 ? 'unidades' : 'unidade'}</p>
@@ -338,8 +348,8 @@ export default function Simulator() {
 
       <div className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <Button variant="ghost" onClick={() => (step <= 1 ? nav('/') : go(step - 1))} icon={<ArrowLeft className="size-4" />}>Voltar</Button>
-          {step < 4 ? <Button size="lg" onClick={() => go(step + 1)}>Continuar <ArrowRight className="size-4" /></Button>
+          <Button variant="ghost" onClick={() => (pos <= 0 ? nav('/') : go(-1))} icon={<ArrowLeft className="size-4" />}>Voltar</Button>
+          {step !== 4 ? <Button size="lg" onClick={() => go(1)}>Continuar <ArrowRight className="size-4" /></Button>
             : <Button size="lg" loading={busy} onClick={submit}>Gerar minha proposta</Button>}
         </div>
       </div>

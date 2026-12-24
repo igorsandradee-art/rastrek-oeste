@@ -366,7 +366,8 @@ export async function getProposal(token: string, verifyCode: string | null) {
     pricing: q.pricing,
     benefits: bundle.benefits, campaign: bundle.campaign,
     partnerValidation: pv.data ? { status: pv.data.status, due_at: pv.data.due_at } : null,
-    company: { name: s.brand_name, legal_name: bundle.tenant.legal_name, document: bundle.tenant.document, slogan: s.slogan, whatsapp: s.whatsapp,
+    contracting: contractingBlocked() ? ((await isDemoTenant(q.tenant_id)) ? 'demo' : 'blocked') : 'real',
+    company: { tow_image_url: s.tow_image_url ?? null, tow_image_credit: s.tow_image_credit ?? null, name: s.brand_name, legal_name: bundle.tenant.legal_name, document: bundle.tenant.document, slogan: s.slogan, whatsapp: s.whatsapp,
       email: s.email, phone: s.phone, city: s.city, state: s.state, logo_url: s.logo_url, logo_light_url: s.logo_light_url,
       website: s.website, instagram: s.instagram, about: s.about_text, partner_validation_hours: s.partner_validation_hours, allowed_terms: s.allowed_terms },
     verified, sensitive,
@@ -442,15 +443,40 @@ const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'sub
 /** Bloqueado salvo se BLOCK_CONTRACTING=false for definido explicitamente. */
 export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true') !== 'false';
 
+/** Empresas de demonstração isoladas (DEMO_TENANTS): a contratação simulada funciona nelas; a empresa real continua bloqueada. */
+const slugCache = new Map<string, string>();
+export async function isDemoTenant(tenantId: string) {
+  const slugs = (process.env.DEMO_TENANTS ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!slugs.length || slugs.includes('rastrek-oeste')) return false; // a empresa real nunca vira demonstração
+  if (!slugCache.has(tenantId)) {
+    const t = await db().from('tenants').select('slug').eq('id', tenantId).maybeSingle();
+    slugCache.set(tenantId, (t.data as any)?.slug ?? '');
+  }
+  return slugs.includes(slugCache.get(tenantId)!);
+}
+
 export async function proposalAction(token: string, body: any, meta: { ip_hash: string; user_agent: string }) {
-  const sb = db();
   const [q] = await Promise.all([loadByToken(token), rateLimit(`act:${meta.ip_hash}`, 60, 600)]);
+  return runAction(q, body, meta, false);
+}
+
+/** Ações executadas pela equipe no fluxo guiado "Novo cliente" (sem o código do WhatsApp; aceite do contrato continua sendo do cliente). */
+export const STAFF_ACTIONS = new Set(['set_plan', 'request_contract', 'submit_contract_data']);
+export async function staffAction(tenantId: string, quoteId: string, body: any, meta: { ip_hash: string; user_agent: string }) {
+  const q = (await db().from('quotes').select('*').eq('id', quoteId).eq('tenant_id', tenantId).maybeSingle()).data as any;
+  if (!q) throw new HttpError(404, 'Orçamento não encontrado');
+  if (!STAFF_ACTIONS.has(str(body.action, 40))) throw new HttpError(400, 'Ação não permitida para a equipe');
+  return runAction(q, body, meta, true);
+}
+
+async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent: string }, staff: boolean) {
+  const sb = db();
   const action = str(body.action, 40);
-  const verify = str(body.verify, 10) || null;
+  const verify = staff ? onlyDigits(q.whatsapp).slice(-4) : str(body.verify, 10) || null;
   const stage = stageOf(q);
   const tenantId = q.tenant_id;
   // Modo demonstração: contratação e pagamentos bloqueados no servidor (não depende do navegador).
-  if (contractingBlocked() && BLOCKED_ACTIONS.has(action)) throw new HttpError(403, 'Contratação e pagamentos estão bloqueados nesta versão de demonstração.');
+  if (contractingBlocked() && BLOCKED_ACTIONS.has(action) && !(await isDemoTenant(tenantId))) throw new HttpError(403, 'Contratação e pagamentos estão bloqueados nesta versão de demonstração.');
 
   switch (action) {
     case 'verify': {
@@ -464,7 +490,7 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'A proposta já está em contratação');
       const term = action === 'renew' ? q.term_months : Number(body.term ?? q.term_months);
       const selection = action === 'set_plan' && body.selection && typeof body.selection === 'object' ? parseSelection(body.selection) : undefined;
-      if (q.is_manual && (term !== q.term_months || selection !== undefined)) throw new HttpError(409, 'Proposta com condição especial: fale com a nossa equipe para alterar prazo ou planos.');
+      if (!staff && q.is_manual && (term !== q.term_months || selection !== undefined)) throw new HttpError(409, 'Proposta com condição especial: fale com a nossa equipe para alterar prazo ou planos.');
       const beforeTerm = q.term_months;
       const pr = await reprice(q, { term, selection }, (changed, sel) => (action === 'renew' || changed
         ? [action, action === 'renew' ? 'Cliente renovou a proposta' : beforeTerm !== term ? `Cliente alterou o prazo para ${term} meses` : 'Cliente ajustou os planos por veículo', { term, selection: sel }] : null));
@@ -795,4 +821,22 @@ export async function adminContractPreview(tenantId: string, body: any) {
   const { text, missing } = renderContract(tpl.body, contractVars(q, bundle, customer, vehicles, { code: 'DEMO-SEM-VALOR', version: tpl.version, name: tpl.name }));
   return { text, missing, required_missing: missing.filter((k) => REQUIRED_FIELDS.includes(k)), template: { name: tpl.name, version: tpl.version, status: tpl.status },
     totals: { vehicles: vehicles.length, premium: vehicles.filter((v) => v.tier === 'premium').length, adhesion: mixed.adhesion, monthly: mixed.monthly, contractTotal: mixed.contractTotal, available: mixed.available, reason: mixed.reason ?? null } };
+}
+
+/** Prévia do contrato com os dados reais do orçamento (modelo aprovado ou, na falta, o rascunho mais recente). Não grava nada. */
+export async function quoteContractPreview(tenantId: string, quoteId: string) {
+  const sb = db();
+  const q = (await sb.from('quotes').select('*').eq('id', quoteId).eq('tenant_id', tenantId).maybeSingle()).data as any;
+  if (!q) throw new HttpError(404, 'Orçamento não encontrado');
+  const existing = (await sb.from('contracts').select('status,validation_code,body_sha256,rendered_body,template_version,accepted_at').eq('quote_id', q.id).maybeSingle()).data as any;
+  if (existing) return { contract: existing, preview: null };
+  const tpls = must(await sb.from('contract_templates').select('id,name,version,body,status').eq('tenant_id', tenantId).in('status', ['approved', 'draft']).order('version', { ascending: false })) as any[];
+  const tpl = tpls.find((t) => t.status === 'approved') ?? tpls[0];
+  if (!tpl) throw new HttpError(409, 'Nenhum modelo contratual cadastrado');
+  if (!q.selected_tier) throw new HttpError(409, 'Escolha os planos e o prazo antes da prévia do contrato');
+  const [bundle, customer, vehicles] = await Promise.all([tenantBundle(tenantId),
+    q.customer_id ? sb.from('customers').select('*').eq('id', q.customer_id).single().then((r) => r.data) : Promise.resolve(null),
+    sb.from('vehicles').select('*').eq('quote_id', q.id).order('created_at').then((r) => r.data ?? [])]);
+  const { text, missing } = renderContract(tpl.body, contractVars(q, bundle, customer, vehicles as any[], { code: 'PREVIA-SEM-VALOR', version: tpl.version, name: tpl.name }));
+  return { contract: null, preview: { text, missing, required_missing: missing.filter((k) => REQUIRED_FIELDS.includes(k)), template: { name: tpl.name, version: tpl.version, status: tpl.status } } };
 }

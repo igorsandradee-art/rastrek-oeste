@@ -14,6 +14,7 @@ const Quotes = P(() => import('./pages/Quotes'));
 const QuoteDetail = P(() => import('./pages/QuoteDetail'));
 const NewQuote = P(() => import('./pages/NewQuote'));
 const Customers = P(() => import('./pages/Customers'));
+const NewClient = P(() => import('./pages/NewClient'));
 const Vehicles = P(() => import('./pages/Vehicles'));
 const Validations = P(() => import('./pages/Validations'));
 const Contracts = P(() => import('./pages/Contracts'));
@@ -38,33 +39,40 @@ export const ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || 'rastrekoeste@gm
 const isAdminEmail = (e?: string | null) => (e ?? '').trim().toLowerCase() === ADMIN_EMAIL;
 
 type NavItem = { to: string; label: string; icon: any; roles: Role[] };
-const NAV: { group: string; items: NavItem[] }[] = [
-  { group: 'Comercial', items: [
-    { to: '', label: 'Visão geral', icon: LayoutDashboard, roles: ['owner', 'commercial', 'financial'] },
-    { to: 'crm', label: 'CRM', icon: Kanban, roles: ['owner', 'commercial'] },
-    { to: 'orcamentos', label: 'Orçamentos', icon: FileText, roles: ['owner', 'commercial', 'financial'] },
+const ALL: Role[] = ['owner', 'commercial', 'financial', 'installer'];
+/** Menu em seis grupos; cada grupo abre seus itens (somente o grupo da página atual fica aberto). */
+const NAV: { group: string; icon: any; items: NavItem[] }[] = [
+  { group: 'Início', icon: LayoutDashboard, items: [{ to: '', label: 'Início', icon: LayoutDashboard, roles: ['owner', 'commercial', 'financial'] }] },
+  { group: 'Clientes e veículos', icon: Users, items: [
+    { to: 'novo-cliente', label: 'Novo cliente', icon: Plus, roles: ['owner', 'commercial'] },
     { to: 'clientes', label: 'Clientes', icon: Users, roles: ['owner', 'commercial', 'financial'] },
-    { to: 'veiculos', label: 'Veículos', icon: Car, roles: ['owner', 'commercial', 'financial', 'installer'] },
-    { to: 'validacoes', label: 'Validações XGS', icon: BadgeCheck, roles: ['owner', 'commercial'] },
+    { to: 'veiculos', label: 'Veículos', icon: Car, roles: ALL },
   ] },
-  { group: 'Operação', items: [
+  { group: 'Orçamentos e contratos', icon: FileText, items: [
+    { to: 'orcamentos', label: 'Orçamentos', icon: FileText, roles: ['owner', 'commercial', 'financial'] },
+    { to: 'crm', label: 'Funil de vendas', icon: Kanban, roles: ['owner', 'commercial'] },
     { to: 'contratos', label: 'Contratos', icon: FileSignature, roles: ['owner', 'commercial', 'financial'] },
+    { to: 'validacoes', label: 'Validações de parceiro', icon: BadgeCheck, roles: ['owner', 'commercial'] },
+  ] },
+  { group: 'Financeiro', icon: Wallet, items: [
     { to: 'pagamentos', label: 'Pagamentos', icon: Wallet, roles: ['owner', 'financial', 'commercial'] },
-    { to: 'instalacoes', label: 'Instalações', icon: Wrench, roles: ['owner', 'commercial', 'financial', 'installer'] },
-    { to: 'estoque', label: 'Estoque', icon: Boxes, roles: ['owner', 'commercial', 'financial', 'installer'] },
-    { to: 'tickets', label: 'Tickets', icon: LifeBuoy, roles: ['owner', 'commercial', 'financial', 'installer'] },
+    { to: 'relatorios', label: 'Relatórios', icon: BarChart3, roles: ['owner', 'financial', 'commercial'] },
+    { to: 'precos', label: 'Preços e custos', icon: Calculator, roles: ['owner', 'financial'] },
+    { to: 'promocoes', label: 'Promoções e descontos', icon: Percent, roles: ['owner'] },
+  ] },
+  { group: 'Operacional', icon: Wrench, items: [
+    { to: 'instalacoes', label: 'Instalações', icon: Wrench, roles: ALL },
+    { to: 'estoque', label: 'Estoque', icon: Boxes, roles: ALL },
+    { to: 'tickets', label: 'Atendimentos', icon: LifeBuoy, roles: ALL },
     { to: 'emails', label: 'E-mails', icon: Mail, roles: ['owner', 'commercial'] },
   ] },
-  { group: 'Configuração', items: [
-    { to: 'catalogo', label: 'Catálogo automotivo', icon: BookImage, roles: ['owner', 'commercial'] },
-    { to: 'precos', label: 'Preços e custos', icon: Calculator, roles: ['owner', 'financial'] },
+  { group: 'Configurações', icon: Settings, items: [
+    { to: 'configuracoes', label: 'Empresa e regras', icon: Settings, roles: ['owner'] },
+    { to: 'catalogo', label: 'Catálogo de veículos', icon: BookImage, roles: ['owner', 'commercial'] },
     { to: 'beneficios', label: 'Benefícios e FAQ', icon: Gift, roles: ['owner', 'commercial'] },
-    { to: 'promocoes', label: 'Promoções e descontos', icon: Percent, roles: ['owner'] },
-    { to: 'parceiros', label: 'Parceiros', icon: Handshake, roles: ['owner'] },
     { to: 'divulgacao', label: 'Divulgação', icon: Megaphone, roles: ['owner', 'commercial'] },
-    { to: 'relatorios', label: 'Relatórios', icon: BarChart3, roles: ['owner', 'financial', 'commercial'] },
+    { to: 'parceiros', label: 'Parceiros', icon: Handshake, roles: ['owner'] },
     { to: 'usuarios', label: 'Usuários', icon: UserCog, roles: ['owner'] },
-    { to: 'configuracoes', label: 'Configurações', icon: Settings, roles: ['owner'] },
   ] },
 ];
 
@@ -184,7 +192,7 @@ function Notifications() {
 
 function Shell() {
   const { tenant, tenants, setTenantId, isPlatform, session } = useAdmin();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false); const [openGroup, setOpenGroup] = useState<string | null>(null);
   const loc = useLocation(); const nav = useNavigate();
   useEffect(() => setOpen(false), [loc.pathname]);
   if (!tenant) return (
@@ -202,18 +210,26 @@ function Shell() {
     <nav className="flex h-full flex-col gap-6 overflow-y-auto p-4">
       <div className="flex items-center justify-between"><Logo /><button className="rounded-lg p-1.5 lg:hidden" onClick={() => setOpen(false)} aria-label="Fechar menu"><X className="size-5" /></button></div>
       {tenants.length > 1 && <Select value={tenant.id} onChange={(e) => setTenantId(e.target.value)} className="h-10 text-sm">{tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>}
-      {items.map((g) => (
-        <div key={g.group}>
-          <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-500">{g.group}</p>
-          <div className="space-y-0.5">
-            {g.items.map((i) => (
-              <NavLink key={i.to} to={`/admin/${i.to}`} end={i.to === ''} className={({ isActive }) => cx('relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors', isActive ? 'bg-gold-500/10 font-semibold text-gold-300' : 'text-ink-200 hover:bg-white/5 hover:text-white')}>
-                {({ isActive }) => <>{isActive && <motion.span layoutId="nav-active" className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-full bg-gold-500" />}<i.icon className="size-4" />{i.label}</>}
-              </NavLink>
-            ))}
-          </div>
-        </div>
-      ))}
+      <div className="space-y-1">
+        {items.map((g) => {
+          const link = (i: NavItem, sub: boolean) => (
+            <NavLink key={i.to} to={`/admin/${i.to}`} end={i.to === ''} onClick={() => setOpen(false)} className={({ isActive }) => cx('relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors', sub && 'pl-10', isActive ? 'bg-gold-500/10 font-semibold text-gold-300' : 'text-ink-200 hover:bg-white/5 hover:text-white')}>
+              {({ isActive }) => <>{isActive && <motion.span layoutId="nav-active" className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-full bg-gold-500" />}{!sub && <i.icon className="size-4" />}{sub ? i.label : g.group}</>}
+            </NavLink>
+          );
+          if (g.group === 'Início') return link(g.items[0], false);
+          const here = g.items.some((i) => loc.pathname.startsWith(`/admin/${i.to}`));
+          const isOpen = openGroup === g.group || (openGroup === null && here);
+          return (
+            <div key={g.group}>
+              <button type="button" onClick={() => setOpenGroup(isOpen ? '' : g.group)} aria-expanded={isOpen} className={cx('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/5', here ? 'text-white' : 'text-ink-200')}>
+                <g.icon className="size-4" /><span className="flex-1">{g.group}</span><span className={cx('text-ink-500 transition-transform', isOpen && 'rotate-90')}>›</span>
+              </button>
+              {isOpen && <div className="mt-0.5 space-y-0.5">{g.items.map((i) => link(i, true))}</div>}
+            </div>
+          );
+        })}
+      </div>
       {isPlatform && <NavLink to="/admin/plataforma" className="flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink-200 hover:bg-white/5"><Building className="size-4" />Plataforma (superadmin)</NavLink>}
       <div className="mt-auto rounded-xl border border-white/5 p-3 text-xs text-ink-400">
         <p className="truncate text-ink-200">{session?.user.email}</p><p>{ROLE_LABEL[tenant.role]}{isPlatform && ' · superadmin'}</p>
@@ -236,7 +252,7 @@ function Shell() {
         <button className="rounded-lg p-2 lg:hidden" onClick={() => setOpen(true)} aria-label="Abrir menu"><Menu className="size-5" /></button>
         <p className="truncate font-semibold">{tenant.name}</p>
         <div className="ml-auto flex items-center gap-2">
-          {tenant.role !== 'installer' && tenant.role !== 'financial' && <Button size="sm" onClick={() => nav('/admin/orcamentos/novo')} icon={<Plus className="size-4" />}><span className="hidden sm:inline">Proposta manual</span></Button>}
+          {tenant.role !== 'installer' && tenant.role !== 'financial' && <Button size="sm" onClick={() => nav('/admin/novo-cliente')} icon={<Plus className="size-4" />}><span className="hidden sm:inline">Novo cliente</span></Button>}
           <Notifications />
           <button onClick={() => supabase.auth.signOut()} className="focus-ring rounded-xl p-2.5 text-ink-200 hover:bg-white/5" aria-label="Sair" title="Sair"><LogOut className="size-5" /></button>
         </div>
@@ -250,6 +266,7 @@ function Shell() {
             <Route path="orcamentos/novo" element={<NewQuote />} />
             <Route path="orcamentos/:id" element={<QuoteDetail />} />
             <Route path="clientes" element={<Customers />} />
+            <Route path="novo-cliente" element={<NewClient />} />
             <Route path="veiculos" element={<Vehicles />} />
             <Route path="validacoes" element={<Validations />} />
             <Route path="contratos" element={<Contracts />} />

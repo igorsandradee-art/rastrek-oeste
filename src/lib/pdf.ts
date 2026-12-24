@@ -254,9 +254,9 @@ export function contractCertificate(c: { body_sha256: string; validation_code?: 
   ].filter(Boolean);
 }
 
-export async function contractPdf(p: Proposal) {
+export async function contractPdf(p: Proposal, watermark?: string) {
   const c = p.sensitive?.contract; if (!c) throw new Error('Contrato indisponível');
-  return contractTextPdf({ company: p.company, title: 'CONTRATO', subtitle: `Proposta ${p.quote.code} • versão ${c.template_version}`, body: c.rendered_body, certificate: contractCertificate(c as any) });
+  return contractTextPdf({ company: p.company, title: 'CONTRATO', subtitle: `Proposta ${p.quote.code} • versão ${c.template_version}`, body: c.rendered_body, certificate: contractCertificate(c as any), watermark });
 }
 
 export async function portfolioPdf(cfg: PublicConfig) {
