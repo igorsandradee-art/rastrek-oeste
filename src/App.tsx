@@ -15,8 +15,8 @@ const AdminApp = lazy(() => import('./admin/AdminApp'));
 const Loading = () => <div className="flex min-h-[60vh] items-center justify-center"><Spinner className="size-7" /></div>;
 
 const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
-const DemoBadge = ({ raised }: { raised?: boolean }) => (
-  <div role="status" className={`pointer-events-none fixed z-40 ${raised ? 'bottom-24' : 'bottom-3'} left-3 rounded-full border border-gold-500/40 bg-black/85 px-2.5 py-1 text-[10px] font-semibold text-gold-300 shadow-lg backdrop-blur ${raised ? '' : 'sm:bottom-4'} sm:left-4 sm:px-3 sm:py-1.5 sm:text-xs`}>
+const DemoBadge = ({ raised, admin }: { raised?: boolean; admin?: boolean }) => (
+  <div role="status" className={`pointer-events-none fixed z-40 ${raised ? 'bottom-24' : 'bottom-3'} ${admin ? 'right-3 sm:right-4 sm:left-auto' : 'left-3 sm:left-4'} rounded-full border border-gold-500/40 bg-black/85 px-2.5 py-1 text-[10px] font-semibold text-gold-300 shadow-lg backdrop-blur ${raised ? '' : 'sm:bottom-4'} sm:px-3 sm:py-1.5 sm:text-xs`}>
     Demonstração<span className="hidden sm:inline"> · contratação e pagamentos bloqueados</span>
   </div>
 );
@@ -36,7 +36,7 @@ export default function App() {
   }, [loc.pathname]);
   return (
     <ToastProvider>
-      {DEMO && <DemoBadge raised={loc.pathname === '/simular' || loc.pathname.startsWith('/p/')} />}
+      {DEMO && <DemoBadge raised={loc.pathname === '/simular' || loc.pathname.startsWith('/p/')} admin={loc.pathname.startsWith('/admin')} />}
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/admin/*" element={<AdminApp />} />

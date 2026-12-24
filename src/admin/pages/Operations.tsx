@@ -307,17 +307,20 @@ export function VehicleSheet({ v, onClose, onSaved }: { v: any; onClose: () => v
 export function FleetImport({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { tenant } = useAdmin(); const toast = useToast();
   const [customers, setCustomers] = useState<any[]>([]); const [cats, setCats] = useState<any[]>([]); const [customer, setCustomer] = useState('');
-  const [rows, setRows] = useState<FleetRow[] | null>(null); const [busy, setBusy] = useState(false); const [show, setShow] = useState<'erros' | 'todas'>('erros');
+  const [sheet, setSheet] = useState<{ rows: any[]; plates: Set<string> } | null>(null); const [busy, setBusy] = useState(false); const [show, setShow] = useState<'erros' | 'todas'>('erros');
+  const [catsReady, setCatsReady] = useState(false);
+  // Validação refeita sempre que planilha ou categorias mudam (evita corrida se o arquivo for escolhido antes de carregar).
+  const rows: FleetRow[] | null = useMemo(() => (sheet && catsReady ? validateFleet(sheet.rows, cats, sheet.plates) : null), [sheet, cats, catsReady]);
   useEffect(() => {
     supabase.from('customers').select('id,name,document').eq('tenant_id', tenant!.id).order('name').limit(5000).then((r) => setCustomers(r.data ?? []));
-    supabase.from('vehicle_categories').select('id,name,slug').eq('tenant_id', tenant!.id).eq('active', true).then((r) => setCats(r.data ?? []));
+    supabase.from('vehicle_categories').select('id,name,slug').eq('tenant_id', tenant!.id).eq('active', true).then((r) => { setCats(r.data ?? []); setCatsReady(true); });
   }, [tenant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const read = async (f: File) => {
     try {
-      const sheet = await parseSheet(f);
-      if (sheet.length > 2000) return toast('error', 'Limite de 2.000 linhas por importação');
+      const parsed = await parseSheet(f);
+      if (parsed.length > 2000) return toast('error', 'Limite de 2.000 linhas por importação');
       const ex = await supabase.from('vehicles').select('plate').eq('tenant_id', tenant!.id).neq('status', 'inactive').not('plate', 'is', null).limit(50000);
-      setRows(validateFleet(sheet, cats, new Set((ex.data ?? []).map((x: any) => x.plate))));
+      setSheet({ rows: parsed, plates: new Set((ex.data ?? []).map((x: any) => x.plate)) });
     } catch (e: any) { toast('error', e.message); }
   };
   const ok = rows?.filter((r) => r.ok) ?? []; const bad = rows?.filter((r) => !r.ok) ?? [];
@@ -337,7 +340,7 @@ export function FleetImport({ onClose, onDone }: { onClose: () => void; onDone: 
       <div className="grid gap-4 sm:grid-cols-[1fr_auto_auto] sm:items-end">
         <Field label="Cliente da frota"><Select value={customer} onChange={(e) => setCustomer(e.target.value)}><option value="">Selecione…</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         <Button variant="outline" icon={<FileSpreadsheet className="size-4" />} onClick={() => download('modelo-frota.csv', FLEET_TEMPLATE)}>Modelo de planilha</Button>
-        <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-gold-500 px-4 text-sm font-semibold text-black"><Upload className="size-4" />Escolher arquivo<input type="file" accept=".csv,.xlsx" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) read(f); e.target.value = ''; }} /></label>
+        <label className={`inline-flex h-11 items-center gap-2 rounded-xl bg-gold-500 px-4 text-sm font-semibold text-black ${catsReady ? 'cursor-pointer' : 'pointer-events-none opacity-50'}`}><Upload className="size-4" />{catsReady ? 'Escolher arquivo' : 'Carregando…'}<input type="file" accept=".csv,.xlsx" className="sr-only" disabled={!catsReady} onChange={(e) => { const f = e.target.files?.[0]; if (f) read(f); e.target.value = ''; }} /></label>
       </div>
       {rows && <div className="mt-5">
         <div className="flex flex-wrap items-center gap-3 text-sm"><Badge tone="green">{ok.length} válidas</Badge><Badge tone={bad.length ? 'red' : 'gray'}>{bad.length} com erro</Badge>

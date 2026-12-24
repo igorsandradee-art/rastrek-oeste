@@ -14,7 +14,7 @@ export default function Vehicles() {
   const cols: Col<any>[] = [
     { key: 'plate', label: 'Placa', render: (r) => <span className="font-mono font-semibold">{r.plate ?? '—'}</span> },
     { key: 'model', label: 'Veículo', value: (r) => `${[r.brand_name, r.model_name].filter(Boolean).join(' ')} ${r.year ?? ''}` },
-    { key: 'category_name', label: 'Categoria' }, { key: 'tier', label: 'Plano', value: (r) => r.tier ?? '' },
+    { key: 'category_name', label: 'Categoria' }, { key: 'tier', label: 'Plano', value: (r) => (r.tier === 'premium' ? 'Premium' : r.tier === 'essencial' ? 'Essencial' : 'A definir') },
     { key: 'customer', label: 'Cliente', value: (r) => r.customer?.name ?? '' },
     { key: 'equipment_imei', label: 'Equipamento', value: (r) => r.equipment_imei ?? '' }, { key: 'chip_iccid', label: 'Chip', value: (r) => r.chip_iccid ?? '' },
     { key: 'installed_at', label: 'Instalado', value: (r) => fmtDate(r.installed_at) },

@@ -29,7 +29,7 @@ export default function Installations() {
     setBusy(true);
     for (const v of list) { const r = await supabase.rpc('staff_install_vehicle', { p_vehicle: v.id, p_data: payloadOf(v) }); if (r.error) { setBusy(false); return toast('error', `${v.plate ?? v.nickname ?? 'Veículo'}: ${r.error.message}`); } }
     await supabase.from('installations').update({ checklist }).eq('id', done!.inst.id);
-    setBusy(false); toast('success', `${list.length} veículo(s) instalado(s). A cobrança começa quando todos estiverem instalados.`); openDone(done!.inst); reload();
+    setBusy(false); toast('success', `${list.length} veículo(s) instalado(s). Cada veículo ativado já tem a 1ª mensalidade grátis e a cobrança própria.`); openDone(done!.inst); reload();
   };
   const uploadPhoto = async (file: File) => {
     if (file.size > 10 * 1024 * 1024) return toast('error', 'Foto deve ter até 10 MB');

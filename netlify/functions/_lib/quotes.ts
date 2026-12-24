@@ -353,7 +353,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
   };
 }
 
-async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null }) {
+async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null }, event?: (changed: boolean, sel: Selection) => [string, string, unknown] | null) {
   const sb = db();
   const [cfg, itemsR] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('quote_items').select('id,category_id,quantity,sort').eq('quote_id', q.id).order('sort')]);
   const items = must(itemsR) as any[];
@@ -380,6 +380,8 @@ async function reprice(q: any, opts: { term?: number; channel?: string; selectio
       premium: pub.tiers.premium.lines.find((l) => l.key === k.key) ?? null, premium_units: sel[k.key] ?? 0 } }).eq('id', k.id).then(must)),
     sb.from('quote_financials').upsert({ quote_id: q.id, tenant_id: q.tenant_id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
       snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: now }, computed_at: now }).then(must),
+    // Histórico gravado junto (sem ida extra ao banco).
+    ...(() => { const e = event?.(changed, sel); return e ? [logEvent(q.tenant_id, q.id, e[0], e[1], e[2])] : []; })(),
   ]);
   Object.assign(q, { pricing: pub, plan_selection: sel, term_months: term, channel });
   return pr;
@@ -443,10 +445,9 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       const term = action === 'renew' ? q.term_months : Number(body.term ?? q.term_months);
       const selection = action === 'set_plan' && body.selection && typeof body.selection === 'object' ? parseSelection(body.selection) : undefined;
       if (q.is_manual && (term !== q.term_months || selection !== undefined)) throw new HttpError(409, 'Proposta com condição especial: fale com a nossa equipe para alterar prazo ou planos.');
-      const before = { term: q.term_months, sel: JSON.stringify(q.plan_selection ?? {}) };
-      const pr = await reprice(q, { term, selection });
-      const msg = action === 'renew' ? 'Cliente renovou a proposta' : before.term !== term ? `Cliente alterou o prazo para ${term} meses` : 'Cliente ajustou os planos por veículo';
-      if (action === 'renew' || before.term !== term || before.sel !== JSON.stringify(q.plan_selection)) await logEvent(tenantId, q.id, action, msg, { term, selection: q.plan_selection });
+      const beforeTerm = q.term_months;
+      const pr = await reprice(q, { term, selection }, (changed, sel) => (action === 'renew' || changed
+        ? [action, action === 'renew' ? 'Cliente renovou a proposta' : beforeTerm !== term ? `Cliente alterou o prazo para ${term} meses` : 'Cliente ajustou os planos por veículo', { term, selection: sel }] : null));
       return { ok: true, pricing: q.pricing, term: q.term_months, plan: selectionPlan(pr.tiers.essencial, pr.tiers.premium, q.plan_selection) };
     }
     case 'request_contract': {

@@ -99,7 +99,7 @@ export function validateFleet(rows: Row[], categories: { id: string; name: strin
     if (chassis && !/^[A-HJ-NPR-Z0-9]{17}$/.test(chassis)) errors.push('chassi inválido');
     if (chassis) { if (seenCh.has(chassis)) errors.push('chassi repetido'); seenCh.add(chassis); }
     if (!plate && !chassis && !errors.length) errors.push('sem placa: informe o chassi');
-    const category_id = catBy.get(norm(r.categoria ?? '')) ?? null; if (!category_id) errors.push('categoria inválida');
+    const category_id = catBy.get(norm(r.categoria ?? '')) ?? null; if (!category_id) errors.push(r.categoria ? `categoria não atendida: ${r.categoria}` : 'categoria obrigatória');
     const year = Number(r.ano); if (!(year >= 1950 && year <= maxYear)) errors.push('ano inválido');
     if (!(r.marca ?? '').trim() || !(r.modelo ?? '').trim()) errors.push('marca/modelo obrigatórios');
     if (!(r.cor ?? '').trim()) errors.push('cor obrigatória');
