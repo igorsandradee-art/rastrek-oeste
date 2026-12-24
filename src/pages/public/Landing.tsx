@@ -32,7 +32,7 @@ function HeroVisual() {
         <img src="/brand/vehicles/carro.webp" alt="Carro protegido pela Rastrek Oeste" width={640} height={301} fetchPriority="high" decoding="async"
           className="w-full -scale-x-100 drop-shadow-[0_24px_24px_rgba(0,0,0,0.6)]" />
       </motion.div>
-      <motion.div className="glass absolute left-[46%] top-[34%] rounded-2xl border border-white/10 px-4 py-3 shadow-2xl" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.4 }}>
+      <motion.div className="glass absolute left-[2%] top-[4%] rounded-2xl sm:left-[46%] sm:top-[34%] border border-white/10 px-4 py-3 shadow-2xl" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.4 }}>
         <p className="flex items-center gap-2 text-xs text-ink-300"><span className="size-2 rounded-full bg-emerald-400" /> Localização em tempo real</p>
         <p className="mt-1 text-sm font-semibold">Acompanhe pelo celular</p>
       </motion.div>
@@ -41,6 +41,7 @@ function HeroVisual() {
 }
 
 function PlansSection({ cfg }: { cfg: PublicConfig }) {
+  const xgsPublic = cfg.partners.some((p) => p.slug === 'xgs');
   const autoCats = cfg.categories.filter((c) => c.pricing_mode === 'auto');
   const [catId, setCatId] = useState<string | null>(null);
   const active = autoCats.find((c) => c.id === catId) ?? autoCats[1] ?? autoCats[0];
@@ -59,11 +60,16 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
           <AnimatePresence mode="wait">
             <motion.div key={`${active.id}-${tier}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.25 }}>
               <div className="mt-4 flex items-end gap-1">
-                <span className="text-4xl font-bold tracking-tight">{fmtBRL(data.conventional_monthly ?? data.monthly)}</span>
-                <span className="pb-1 text-ink-300">/mês</span>
+                {(() => { const bt = data.conventional_by_term ?? {}; const m12 = bt['12'], m24 = bt['24'];
+                  return m12 && m24 && m24 < m12 ? (<>
+                    <span className="pb-1.5 text-sm text-ink-300">a partir de</span>
+                    <span className="text-4xl font-bold tracking-tight">{fmtBRL(m24)}</span><span className="pb-1 text-ink-300">/mês</span>
+                  </>) : (<><span className="text-4xl font-bold tracking-tight">{fmtBRL(data.conventional_monthly ?? data.monthly)}</span><span className="pb-1 text-ink-300">/mês</span></>); })()}
               </div>
-              <p className="mt-1 text-sm text-ink-300">Adesão única {fmtBRL(data.adhesion)} · contrato de 12 ou 24 meses</p>
-              {data.conventional_monthly != null && data.monthly < data.conventional_monthly && (
+              {(() => { const bt = data.conventional_by_term ?? {}; return bt['12'] && bt['24'] && bt['24'] < bt['12']
+                ? <p className="mt-1 text-sm text-ink-300">{fmtBRL(bt['24'])} em 24 meses · {fmtBRL(bt['12'])} em 12 meses</p> : null; })()}
+              <p className="mt-1 text-sm text-ink-300">Adesão única {fmtBRL(data.adhesion)}</p>
+              {xgsPublic && data.conventional_monthly != null && data.monthly < data.conventional_monthly && (
                 <div className="mt-3 rounded-xl border border-gold-500/25 bg-gold-500/[0.06] p-3 text-sm">
                   <p className="text-ink-200">Clientes XGS: <s className="text-ink-300">{fmtBRL(data.conventional_monthly)}</s> <span className="font-semibold text-gold-300">a partir de {fmtBRL(data.monthly)}/mês</span></p>
                   <p className="text-xs text-ink-300">Economia de até {fmtBRL(data.conventional_monthly - data.monthly)}/mês · 12 ou 24 meses, mediante validação</p>
@@ -77,23 +83,23 @@ function PlansSection({ cfg }: { cfg: PublicConfig }) {
           </div>
         </>
       ) : <p className="mt-4 text-ink-300">Sob consulta</p>}
-      <ul className="mt-6 space-y-3 text-sm">
+      <ul className="mb-8 mt-6 space-y-3 text-sm">
         {benefits.map((b) => (
           <li key={b.title} className="flex gap-3"><BenefitIcon name={b.icon} className="mt-0.5 size-4 shrink-0 text-gold-400" />
             <span><span className="text-white">{b.title}</span>{b.conditional && b.condition_note && <span className="block text-xs text-ink-400">{b.condition_note}</span>}</span></li>
         ))}
       </ul>
-      <Link to={`/simular?categoria=${active.slug}&plano=${tier}`} className={cx('focus-ring mt-8 inline-flex h-12 items-center justify-center gap-2 rounded-xl font-semibold transition active:scale-95', highlight ? 'bg-gold-500 text-black hover:bg-gold-400' : 'border border-white/15 hover:border-gold-500/60')}>
+      <Link to={`/simular?categoria=${active.slug}&plano=${tier}`} className={cx('focus-ring mt-auto inline-flex h-12 items-center justify-center gap-2 rounded-xl font-semibold transition active:scale-95', highlight ? 'bg-gold-500 text-black hover:bg-gold-400' : 'border border-white/15 hover:border-gold-500/60')}>
         Simular meu orçamento <ArrowRight className="size-4" />
       </Link>
     </motion.div>
   );
   return (
-    <section id="planos" className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+    <section id="planos" className="mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-24">
       <motion.div {...fade} className="text-center">
         <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">Planos</p>
         <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-5xl">Proteção sob medida, preço justo.</h2>
-        <p className="mx-auto mt-4 max-w-2xl text-ink-300">Escolha o tipo de veículo e veja as condições. Contratos de 12 ou 24 meses; clientes XGS com mensalidade menor, mediante validação. Equipamento em comodato, adesão única e sem taxa anual de renovação.</p>
+        <p className="mx-auto mt-4 max-w-2xl text-ink-300">Escolha o tipo de veículo e veja as condições. Contratos de 12 ou 24 meses, com mensalidade menor no prazo de 24 meses. Equipamento em comodato, adesão única e sem taxa anual de renovação.</p>
       </motion.div>
       <div className="mt-10 flex flex-wrap justify-center gap-2" role="tablist" aria-label="Tipo de veículo">
         {autoCats.map((c) => (
@@ -149,7 +155,7 @@ export default function Landing() {
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-ink-950">
-      <PublicHeader whatsapp={cfg?.company.whatsapp} logoUrl={cfg?.company.logo_light_url} />
+      <PublicHeader whatsapp={cfg?.company.whatsapp} logoUrl={cfg?.company.logo_light_url} showPartners={!!xgs} />
 
       {/* HERO */}
       <section className="relative pt-28 sm:pt-32">
@@ -183,7 +189,7 @@ export default function Landing() {
               <span className="flex items-center gap-1.5"><ShieldCheck className="size-4 text-gold-400" /> Sem taxa anual</span>
               <span className="flex items-center gap-1.5"><Smartphone className="size-4 text-gold-400" /> App 24h</span>
             </div>
-            {minMonthly != null && <p className="mt-2 text-xs text-ink-300">*Menor mensalidade da tabela vigente, conforme categoria, parceria e prazo. Simule para ver o seu valor.</p>}
+            {minMonthly != null && <p className="mt-2 text-xs text-ink-300">*Menor mensalidade da tabela vigente, conforme categoria, plano e prazo. Simule para ver o seu valor.</p>}
           </div>
           <HeroVisual />
         </div>
@@ -211,7 +217,7 @@ export default function Landing() {
       )}
 
       {/* COMO FUNCIONA */}
-      <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
         <motion.h2 {...fade} className="text-center text-3xl font-bold tracking-tight sm:text-4xl">Do orçamento à instalação, sem burocracia</motion.h2>
         <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
@@ -232,14 +238,14 @@ export default function Landing() {
 
       {/* BENEFÍCIOS */}
       {general.length > 0 && (
-        <section id="beneficios" className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+        <section id="beneficios" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
           <div className="grid gap-10 lg:grid-cols-2 lg:items-center">
             <motion.div {...fade}>
               <p className="text-sm font-semibold uppercase tracking-[0.25em] text-gold-500">Benefícios</p>
               <h2 className="mt-3 text-3xl font-bold tracking-tight sm:text-4xl">Transparência do início ao fim.</h2>
               <p className="mt-4 text-ink-300">Adesão única, mensalidade fixa durante o contrato e equipamento em comodato.</p>
             </motion.div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2">
               {general.map((b) => (
                 <motion.div key={b.title} {...fade} className="rounded-2xl border border-white/[0.07] bg-ink-900 p-5">
                   <BenefitIcon name={b.icon} className="size-5 text-gold-400" />
@@ -252,7 +258,7 @@ export default function Landing() {
       )}
 
       {/* EMPRESAS */}
-      <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
         <motion.div {...fade} className="grid gap-8 rounded-[2rem] border border-white/[0.07] bg-gradient-to-br from-ink-850 to-ink-900 p-8 sm:p-12 lg:grid-cols-[1.2fr_1fr] lg:items-center">
           <div>
             <Badge tone="gold"><Building2 className="size-3.5" /> Empresas e frotas</Badge>
@@ -273,7 +279,7 @@ export default function Landing() {
 
       {/* PARCEIRO XGS */}
       {xgs && (
-        <section id="parceiros" className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+        <section id="parceiros" className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-20">
           <motion.div {...fade} className="grid items-center gap-10 overflow-hidden rounded-[2rem] border border-white/[0.07] bg-gradient-to-br from-ink-900 to-ink-950 p-8 sm:p-12 md:grid-cols-[220px_1fr]">
             <div className="mx-auto w-44 sm:w-52">{xgs.logo_url ? <img src={xgs.logo_url} alt={xgs.name} className="h-auto w-full" loading="lazy" /> : <PartnerMark name={xgs.name} />}</div>
             <div>
@@ -292,7 +298,7 @@ export default function Landing() {
       )}
 
       {cfg && cfg.faqs.length > 0 && (
-        <section id="faq" className="mx-auto max-w-3xl px-4 py-20 sm:px-6">
+        <section id="faq" className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-20">
           <motion.h2 {...fade} className="mb-10 text-center text-3xl font-bold tracking-tight sm:text-4xl">Dúvidas frequentes</motion.h2>
           <Faq items={cfg.faqs} />
         </section>

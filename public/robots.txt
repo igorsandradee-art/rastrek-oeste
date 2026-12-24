@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /p/
+Disallow: /api/
+Sitemap: https://rastrek-oeste-3.netlify.app/sitemap.xml

@@ -186,7 +186,11 @@ export default function Simulator() {
     setErrors(e);
     return !Object.keys(e).length;
   };
-  const go = (n: number) => { if (n > step && !validate(step)) return; setDir(n > step ? 1 : -1); setStep(n); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  // Sem parceria divulgada, a etapa "Parcerias" é pulada.
+  const skip = (n: number) => (n === 2 && !xgs);
+  const go = (n: number) => { if (n > step && !validate(step)) return; const t = skip(n) ? n + (n > step ? 1 : -1) : n; setDir(t > step ? 1 : -1); setStep(t); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const shown = STEPS.filter((_, i) => !skip(i));
+  const shownIdx = shown.indexOf(STEPS[step]);
 
   const submit = async () => {
     if (!validate(4)) return;
@@ -213,9 +217,9 @@ export default function Simulator() {
       <header className="glass sticky top-0 z-30 border-b border-white/5">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4">
           <Link to="/" className="focus-ring rounded-lg"><Logo /></Link>
-          <span className="text-sm text-ink-300">Etapa {step + 1} de {STEPS.length}</span>
+          <span className="text-sm text-ink-300">Etapa {shownIdx + 1} de {shown.length}</span>
         </div>
-        <div className="h-1 bg-white/5"><motion.div className="h-full bg-gold-500" animate={{ width: `${((step + 1) / STEPS.length) * 100}%` }} transition={{ type: 'spring', stiffness: 120, damping: 20 }} /></div>
+        <div className="h-1 bg-white/5"><motion.div className="h-full bg-gold-500" animate={{ width: `${((shownIdx + 1) / shown.length) * 100}%` }} transition={{ type: 'spring', stiffness: 120, damping: 20 }} /></div>
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-8">
@@ -310,7 +314,7 @@ export default function Simulator() {
             {step === 4 && (
               <>
                 <h1 className="mt-2 text-3xl font-bold tracking-tight">Prazo do contrato</h1>
-                <p className="mt-2 text-sm text-ink-300">{partner === 'none' ? 'Escolha o prazo do contrato: 12 ou 24 meses.' : 'Clientes XGS: 12 ou 24 meses, mediante validação do vínculo.'} Instalação inclusa e 1ª mensalidade grátis.</p>
+                <p className="mt-2 text-sm text-ink-300">{partner === 'none' ? 'Escolha o prazo do contrato: 12 ou 24 meses. Em 24 meses a mensalidade é menor.' : 'Clientes XGS: 12 ou 24 meses, mediante validação do vínculo.'} Instalação inclusa e 1ª mensalidade grátis.</p>
                 <div className="mt-6 grid grid-cols-2 gap-3">
                   {termOptions.map((t) => (
                     <button key={t} type="button" onClick={() => setTerm(t)} className={cx('focus-ring rounded-2xl border p-5 text-left transition', term === t ? 'border-gold-500 bg-gold-500/10' : 'border-white/10 bg-ink-900 hover:border-white/25')}>
@@ -323,7 +327,7 @@ export default function Simulator() {
                   <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-ink-300">
                     <dt>Cliente</dt><dd className="text-white">{type === 'pf' ? d.contact_name : d.company_name}</dd>
                     <dt>WhatsApp</dt><dd className="text-white">{maskPhone(d.whatsapp)}</dd>
-                    <dt>Parceria</dt><dd className="text-white">{partner === 'xgs' ? 'XGS Telecom' : 'Nenhuma'}</dd>
+                    {xgs && <><dt>Parceria</dt><dd className="text-white">{partner === 'xgs' ? 'XGS Telecom' : 'Nenhuma'}</dd></>}
                     <dt>Veículos</dt><dd className="text-white">{totalQty}</dd>
                   </dl>
                 </div>

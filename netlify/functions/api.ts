@@ -22,13 +22,17 @@ async function publicConfig(req: Request) {
     sb.from('partner_offers').select('id,partner_id,name,sort').eq('tenant_id', t).eq('active', true).order('sort'), // sem preço
   ]);
   const st = must(s) as any;
+  // Só entram no público categorias ativas e canais de parceiros ativos (parceria não divulgada não aparece nem pelo preço).
+  const catIdSet = new Set(((cats.data ?? []) as any[]).map((c) => c.id));
+  const channels = new Set(['conventional', ...((partners.data ?? []) as any[]).map((p) => p.channel)]);
   // "A partir de": menor mensalidade e adesão por categoria/plano (preços públicos de tabela)
   const from: Record<string, any> = {};
   for (const p of (prices.data ?? []) as any[]) {
+    if (!catIdSet.has(p.category_id) || !channels.has(p.channel)) continue;
     const k = `${p.category_id}:${p.tier}`;
-    const cur = from[k] ?? { category_id: p.category_id, tier: p.tier, monthly: Infinity, conventional_monthly: Infinity, adhesion: Number(p.adhesion_cents) };
+    const cur = from[k] ?? { category_id: p.category_id, tier: p.tier, monthly: Infinity, conventional_monthly: Infinity, adhesion: Number(p.adhesion_cents), conventional_by_term: {} };
     cur.monthly = Math.min(cur.monthly, Number(p.monthly_cents));
-    if (p.channel === 'conventional') cur.conventional_monthly = Math.min(cur.conventional_monthly, Number(p.monthly_cents));
+    if (p.channel === 'conventional') { cur.conventional_monthly = Math.min(cur.conventional_monthly, Number(p.monthly_cents)); cur.conventional_by_term[p.term_months] = Number(p.monthly_cents); }
     cur.adhesion = Math.min(cur.adhesion, Number(p.adhesion_cents));
     from[k] = cur;
   }
@@ -41,7 +45,7 @@ async function publicConfig(req: Request) {
       legal_name: (tenant as any).legal_name ?? null, document: (tenant as any).document ?? null },
     rules: { allowed_terms: st.allowed_terms, conventional_terms: st.conventional_terms ?? st.allowed_terms, default_term: st.default_term, partner_validation_hours: st.partner_validation_hours,
       proposal_validity_days: st.proposal_validity_days, consent_text: st.consent_text, consent_version: st.consent_version, privacy_text: st.privacy_text },
-    categories: cats.data ?? [], brands: brands.data ?? [], models: models.data ?? [],
+    categories: cats.data ?? [], brands: brands.data ?? [], models: ((models.data ?? []) as any[]).filter((m) => catIdSet.has(m.category_id)),
     fromPrices: Object.values(from).map((f: any) => ({ ...f, conventional_monthly: Number.isFinite(f.conventional_monthly) ? f.conventional_monthly : null })),
     benefits: benefits.data ?? [], campaign, faqs: faqs.data ?? [],
     partners: ((partners.data ?? []) as any[]).map((p) => ({ ...p, offers: ((offers.data ?? []) as any[]).filter((o) => o.partner_id === p.id).map((o) => ({ id: o.id, name: o.name })) })),

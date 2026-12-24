@@ -66,7 +66,8 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
   const sb = db();
   const cfg = await loadPricingConfig(tenant.id);
   const s = cfg.settings;
-  const catIds = new Set(cfg.categories.map((c) => c.id));
+  // Somente categorias ativas aceitam novas propostas (inativas ficam preservadas, mas fora da venda).
+  const catIds = new Set(cfg.categories.filter((c: any) => c.active !== false).map((c) => c.id));
   if (input.items.some((i) => !catIds.has(i.category_id))) throw new HttpError(422, 'Categoria de veículo inválida');
   const term = cfg.allowedTerms.includes(input.term) ? input.term : s.default_term;
 

@@ -34,7 +34,7 @@ export function WhatsAppFab({ phone, text }: { phone?: string | null; text: stri
   return (
     <motion.a href={waLink(phone, text)} target="_blank" rel="noopener noreferrer" aria-label="Falar no WhatsApp"
       initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 1, type: 'spring' }} whileHover={{ scale: 1.06 }} whileTap={{ scale: 0.94 }}
-      className="fixed bottom-5 right-5 z-40 flex size-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-[0_10px_30px_-5px_rgba(37,211,102,0.6)]">
+      className="fixed bottom-16 right-4 z-40 flex size-14 sm:right-5 items-center justify-center rounded-full bg-[#25D366] text-white shadow-[0_10px_30px_-5px_rgba(37,211,102,0.6)]">
       <MessageCircle className="size-7" />
     </motion.a>
   );
@@ -45,7 +45,7 @@ export function PartnerMark({ name, logoUrl, className }: { name: string; logoUr
   return <span className={cx('text-lg font-bold tracking-tight text-white', className)}>{name}</span>;
 }
 
-export function PublicHeader({ whatsapp, logoUrl }: { whatsapp?: string | null; logoUrl?: string | null }) {
+export function PublicHeader({ whatsapp, logoUrl, showPartners }: { whatsapp?: string | null; logoUrl?: string | null; showPartners?: boolean }) {
   return (
     <header className="glass fixed inset-x-0 top-0 z-40 border-b border-white/5">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
@@ -53,7 +53,7 @@ export function PublicHeader({ whatsapp, logoUrl }: { whatsapp?: string | null; 
         <nav className="hidden items-center gap-7 text-sm text-ink-200 md:flex">
           <a href="/#planos" className="hover:text-white">Planos</a>
           <a href="/#beneficios" className="hover:text-white">Benefícios</a>
-          <a href="/#parceiros" className="hover:text-white">Parceiros</a>
+          {showPartners && <a href="/#parceiros" className="hover:text-white">Parceiros</a>}
           <a href="/#faq" className="hover:text-white">Dúvidas</a>
           <Link to="/institucional" className="hover:text-white">Institucional</Link>
         </nav>

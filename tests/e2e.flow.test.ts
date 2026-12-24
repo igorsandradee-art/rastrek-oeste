@@ -34,6 +34,26 @@ d('jornada completa do cliente', () => {
   });
   afterAll(async () => { await sb?.pool.end(); });
 
+  it('pré-lançamento: categorias sem preço e XGS ficam fora do público e de novas propostas', async () => {
+    const r = await call('config');
+    expect(r.json.categories.map((c: any) => c.slug)).toEqual(['moto', 'carro', 'caminhonete-suv', 'caminhao']);
+    expect(r.json.partners).toEqual([]);
+    expect(JSON.stringify(r.json)).not.toMatch(/XGS|xgs/);
+    // "a partir de" só com preços convencionais (XGS 24m moto = 34,90 não aparece); 24m menor que 12m
+    const moto = r.json.categories.find((c: any) => c.slug === 'moto').id;
+    const f = r.json.fromPrices.find((x: any) => x.category_id === moto && x.tier === 'essencial');
+    expect([f.monthly, f.conventional_by_term]).toEqual([3790, { 12: 4490, 24: 3790 }]);
+    // cadastros preservados no banco
+    const kept = await sb.pool.query(`select count(*)::int n from vehicle_categories c join tenants t on t.id=c.tenant_id where t.slug='rastrek-oeste' and not c.active`);
+    expect(kept.rows[0].n).toBe(5);
+    const trator = (await sb.pool.query(`select c.id from vehicle_categories c join tenants t on t.id=c.tenant_id where t.slug='rastrek-oeste' and c.slug='trator'`)).rows[0].id;
+    const base = { customer_type: 'pf', contact_name: 'Teste Pré', whatsapp: '77999990101', city: 'Ibotirama', consent: true, elapsed_ms: 9000, term: 12 };
+    expect((await call('quotes', { body: { ...base, partner_link: 'none', items: [{ category_id: trator, quantity: 1 }] }, ip: '10.9.0.1' })).status).toBe(422);
+    expect((await call('quotes', { body: { ...base, partner_link: 'xgs', items: [{ category_id: moto, quantity: 1 }] }, ip: '10.9.0.2' })).status).toBe(422);
+    // reativação pelo painel (mesmo efeito do admin): o restante da jornada exercita XGS e categorias sob consulta
+    await sb.pool.query(`update partners set active=true where slug='xgs'; update vehicle_categories set active=true where slug in ('trator','maquina-agricola','embarcacao','jet-ski','tag')`);
+  });
+
   it('config pública não expõe custos nem preços de parceiros', async () => {
     const r = await call('config');
     expect(r.status).toBe(200);

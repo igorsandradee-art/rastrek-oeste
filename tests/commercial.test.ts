@@ -182,3 +182,31 @@ const DB = process.env.E2E_DATABASE_URL;
     } finally { await c.end(); }
   });
 });
+
+describe('varredura de combinações (pré-lançamento)', () => {
+  const cats = [C.moto, C.carro, C.suv, C.cam];
+  it('todas as categorias × planos × canais × prazos × 1–60 unidades: total cresce com a quantidade, 24m ≤ 12m por veículo, margem nunca bloqueada sem análise', () => {
+    let checked = 0;
+    for (const c of cats) for (const ch of ['conventional', 'xgs'] as const) for (const tier of ['essencial', 'premium'] as const) {
+      let prev: Record<number, number> = { 12: 0, 24: 0 };
+      for (let n = 1; n <= 60; n++) {
+        const r12 = q([[c, n]], ch, 12).tiers[tier], r24 = q([[c, n]], ch, 24).tiers[tier];
+        if (!r12.available) { expect(`${c}|${tier}|${ch}|${n}|${r12.reason}`).toMatch(/^caminhao\|premium|\|fleet_custom$/); continue; }
+        for (const [term, r] of [[12, r12], [24, r24]] as const) {
+          if (r.reason) { expect(r.reason).toBe('fleet_custom'); continue; } // acima do automático: análise manual
+          expect(r.contractTotal).toBeGreaterThan(prev[term]); prev[term] = r.contractTotal;
+          expect(r.internal.status).not.toBe('blocked');
+          expect(r.lines.every((l: any) => l.discountBp === 0 && l.discountNames.length === 0)).toBe(true); // nenhum desconto automático acumulado
+          checked++;
+        }
+        if (!r12.reason && !r24.reason) expect(r24.lines[0].unitMonthly).toBeLessThanOrEqual(r12.lines[0].unitMonthly);
+      }
+    }
+    expect(checked).toBeGreaterThan(600);
+  });
+  it('frota mista com todas as categorias soma as linhas e mantém primeira mensalidade grátis', () => {
+    const t = q([[C.moto, 2], [C.carro, 3], [C.suv, 1], [C.cam, 6]], 'conventional', 24).tiers.essencial;
+    const sum = t.lines.reduce((s: number, l: any) => s + (l.unitAdhesion + l.unitMonthly * 23) * l.quantity, 0);
+    expect(t.contractTotal).toBe(sum);
+  });
+});
