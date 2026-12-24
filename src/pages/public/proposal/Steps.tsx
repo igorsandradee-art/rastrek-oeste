@@ -158,7 +158,7 @@ export function PreContractSummary({ p }: { p: Proposal }) {
   const t = p.quote.selected_tier ? (p.pricing.tiers as any)[p.quote.selected_tier] : null;
   if (!t) return null;
   const rows: [string, string][] = [
-    ['Plano', p.quote.selected_tier === 'premium' ? 'Premium + guincho' : 'Essencial'], ['Prazo', `${p.quote.term_months} meses`],
+    ['Plano', p.quote.selected_tier === 'premium' ? 'Premium + guincho' : p.quote.selected_tier === 'mixed' ? `Por veículo: ${t.premiumUnits ?? 0} Premium + guincho, ${p.pricing.totalVehicles - (t.premiumUnits ?? 0)} Essencial` : 'Essencial'], ['Prazo', `${p.quote.term_months} meses`],
     ['Adesão (PIX após o aceite)', fmtBRL(t.adhesion)], ['Mensalidade', `${fmtBRL(t.monthly)}/mês`], ['1ª mensalidade', 'Grátis'],
     ['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : '—'], ['Total do contrato', fmtBRL(t.contractTotal)],
   ];

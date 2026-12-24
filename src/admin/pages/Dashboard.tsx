@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Handshake, BadgeCheck, Wallet, Wrench, Car, TrendingUp, PiggyBank, Clock } from 'lucide-react';
+import { FileText, Handshake, BadgeCheck, Wallet, Wrench, Car, TrendingUp, PiggyBank, Clock, AlertTriangle, Receipt, Boxes, LifeBuoy } from 'lucide-react';
+import { franchiseTotal } from '@/shared/pricing';
 import { supabase } from '@/lib/supabase';
 import { Card, Spinner, Segmented, Notice } from '@/components/ui';
 import { fmtBRL, fmtPct } from '@/shared/money';
@@ -38,6 +39,10 @@ function DailyBars({ data }: { data: { label: string; value: number }[] }) {
   );
 }
 
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section aria-label={title}><h2 className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-ink-400">{title}</h2><div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{children}</div></section>;
+}
+
 function Funnel({ steps }: { steps: { label: string; value: number }[] }) {
   const max = Math.max(1, steps[0]?.value ?? 1);
   return (
@@ -59,40 +64,60 @@ export default function Dashboard() {
   const quotes = useData(() => supabase.from('quotes').select('id,created_at,quote_status,pipeline_stage,partner_status,contract_status,payment_status,installation_status,client_status,monthly_total_cents,selected_tier').eq('tenant_id', tenant!.id).gte('created_at', since).limit(10000), [tenant?.id, range]);
   const totals = useData(async () => {
     const t = tenant!.id;
-    const [active, pv, proofs, inst, pays, actQ] = await Promise.all([
-      supabase.from('vehicles').select('id', { count: 'exact', head: true }).eq('tenant_id', t).eq('status', 'active'),
+    const [veh, pv, proofs, inst, pays, actQ, stock, tickets, fleetQ, accepted] = await Promise.all([
+      supabase.from('vehicles').select('status,monthly_cents').eq('tenant_id', t).limit(50000),
       supabase.from('partner_validations').select('id', { count: 'exact', head: true }).eq('tenant_id', t).eq('status', 'pending'),
       supabase.from('payments').select('id', { count: 'exact', head: true }).eq('tenant_id', t).in('status', ['proof_received', 'in_review']),
       supabase.from('installations').select('id,status').eq('tenant_id', t).in('status', ['to_schedule', 'scheduled']),
-      supabase.from('payments').select('amount_cents,status,approved_at,due_date').eq('tenant_id', t).limit(20000),
+      supabase.from('payments').select('amount_cents,status,approved_at,due_date,kind').eq('tenant_id', t).limit(50000),
       supabase.from('quotes').select('id,monthly_total_cents,selected_tier').eq('tenant_id', t).eq('client_status', 'active').limit(10000),
+      supabase.from('equipment_stock').select('kind,status').eq('tenant_id', t).limit(50000),
+      supabase.from('tickets').select('status,priority,due_at').eq('tenant_id', t).in('status', ['aberto', 'em_andamento', 'aguardando_cliente']).limit(5000),
+      supabase.from('quotes').select('id,pricing,fleet_approved_at,contract_status,quote_status').eq('tenant_id', t).is('fleet_approved_at', null).eq('contract_status', 'not_started').neq('quote_status', 'lost').limit(2000),
+      supabase.from('quotes').select('contract_total_cents,monthly_total_cents').eq('tenant_id', t).eq('contract_status', 'accepted').limit(10000),
     ]);
-    let investment = 0, result = 0, capitalAvail = 0, unitInvest = 0;
+    let investment = 0, result = 0, capitalAvail = 0, unitInvest = 0, fixedMonthly = 0, unitRecurring = 0;
     if (can('owner', 'financial')) {
-      const c = (await supabase.from('tenant_costs').select('capital_available_cents,equipment_cents,installation_cents,other_per_vehicle_cents').eq('tenant_id', t).maybeSingle()).data as any;
-      if (c) { capitalAvail = Number(c.capital_available_cents ?? 0); unitInvest = Number(c.equipment_cents) + Number(c.installation_cents) + Number(c.other_per_vehicle_cents ?? 0); }
+      const c = (await supabase.from('tenant_costs').select('*').eq('tenant_id', t).maybeSingle()).data as any;
+      if (c) {
+        capitalAvail = Number(c.capital_available_cents ?? 0); unitInvest = Number(c.equipment_cents) + Number(c.installation_cents) + Number(c.other_per_vehicle_cents ?? 0);
+        fixedMonthly = franchiseTotal(c) + Number(c.other_fixed_monthly_cents ?? 0) + Number(c.extra_fixed_monthly_cents ?? 0);
+        unitRecurring = Number(c.chip_unit_monthly_cents ?? 0) + Number(c.maintenance_monthly_cents ?? 0);
+      }
     }
     if (can('owner', 'financial') && actQ.data?.length) {
       const fin = await supabase.from('quote_financials').select('quote_id,snapshot').in('quote_id', actQ.data.map((q: any) => q.id));
       for (const f of fin.data ?? []) { const q: any = actQ.data.find((x: any) => x.id === f.quote_id); const tr = (f as any).snapshot?.result?.tiers?.[q?.selected_tier ?? 'essencial']; investment += tr?.internal?.investment ?? 0; result += tr?.internal?.result ?? 0; }
     }
-    const p = (pays.data ?? []) as any[];
+    const p = (pays.data ?? []) as any[]; const vs = (veh.data ?? []) as any[]; const st = (stock.data ?? []) as any[];
     const today = new Date().toISOString().slice(0, 10), in7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const open = p.filter((x) => ['awaiting', 'rejected'].includes(x.status));
     const overdue = open.filter((x) => x.due_date && x.due_date < today);
-    const pendingInst = (inst.data ?? []).length;
+    const dueBefore = p.filter((x) => x.due_date && x.due_date < today && x.status !== 'waived' && x.status !== 'cancelled');
+    const active = vs.filter((v) => v.status === 'active');
+    // Receita recorrente: mensalidade de cada veículo ativo (cobrança individual); fallback para contratos antigos.
+    const mrrVehicles = active.reduce((s, v) => s + Number(v.monthly_cents ?? 0), 0);
+    const mrr = mrrVehicles || (actQ.data ?? []).reduce((s: number, q: any) => s + Number(q.monthly_total_cents ?? 0), 0);
+    const expenses = fixedMonthly + unitRecurring * active.length;
+    const fleetPending = ((fleetQ.data ?? []) as any[]).filter((q) => (q.pricing?.totalVehicles ?? 0) >= 10).length;
     return { data: {
       overdueCount: overdue.length, overdueAmount: overdue.reduce((s, x) => s + Number(x.amount_cents), 0),
       dueSoon: open.filter((x) => x.due_date && x.due_date >= today && x.due_date <= in7).length,
-      defaultRateBp: p.length ? Math.round((overdue.length / Math.max(1, p.filter((x) => x.due_date && x.due_date < today).length)) * 10000) : 0,
-      capitalNeeded: pendingInst * unitInvest, capitalAvail,
-      activeVehicles: active.count ?? 0, pendingValidations: pv.count ?? 0, proofs: proofs.count ?? 0,
+      defaultRateBp: dueBefore.length ? Math.round((overdue.length / dueBefore.length) * 10000) : 0,
+      capitalNeeded: (inst.data ?? []).length * unitInvest, capitalAvail,
+      activeVehicles: active.length, pendingData: vs.filter((v) => v.status === 'pending_data').length, pendingInstall: vs.filter((v) => v.status === 'pending_install').length,
+      pendingValidations: pv.count ?? 0, proofs: proofs.count ?? 0, fleetPending,
       toSchedule: (inst.data ?? []).filter((i: any) => i.status === 'to_schedule').length, scheduled: (inst.data ?? []).filter((i: any) => i.status === 'scheduled').length,
-      received: p.filter((x) => x.status === 'approved').reduce((s, x) => s + Number(x.amount_cents), 0),
+      receivedAll: p.filter((x) => x.status === 'approved').reduce((s, x) => s + Number(x.amount_cents), 0),
+      receivedPeriod: p.filter((x) => x.status === 'approved' && x.approved_at && x.approved_at >= since).reduce((s, x) => s + Number(x.amount_cents), 0),
       expected: p.filter((x) => ['awaiting', 'proof_received', 'in_review', 'rejected'].includes(x.status)).reduce((s, x) => s + Number(x.amount_cents), 0),
-      mrr: (actQ.data ?? []).reduce((s: number, q: any) => s + Number(q.monthly_total_cents ?? 0), 0), activeClients: actQ.data?.length ?? 0, investment, result,
+      contractsValue: ((accepted.data ?? []) as any[]).reduce((s, q) => s + Number(q.contract_total_cents ?? 0), 0), contractsCount: accepted.data?.length ?? 0,
+      mrr, activeClients: actQ.data?.length ?? 0, investment, result, expenses, profitMonthly: mrr - expenses,
+      trackersFree: st.filter((x) => x.kind === 'tracker' && x.status === 'in_stock').length, chipsFree: st.filter((x) => x.kind === 'chip' && x.status === 'in_stock').length,
+      defective: st.filter((x) => x.status === 'defective').length,
+      ticketsOpen: (tickets.data ?? []).length, ticketsLate: ((tickets.data ?? []) as any[]).filter((x) => x.due_at && x.due_at < new Date().toISOString()).length,
     }, error: null };
-  }, [tenant?.id]);
+  }, [tenant?.id, range]);
 
   const q = (quotes.data as any[]) ?? [];
   const daily = useMemo(() => {
@@ -111,30 +136,49 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Visão geral" subtitle="Indicadores comerciais e financeiros. Receita prevista e recebimentos reais são separados."
+      <PageHeader title="Visão geral" subtitle="Propostas, contratos e recebimentos reais aparecem separados. Valores estimados são marcados como tal."
         actions={<Segmented value={range} onChange={setRange} options={[{ value: 30, label: '30 dias' }, { value: 90, label: '90 dias' }, { value: 365, label: '12 meses' }]} />} />
       {quotes.loading || !t ? <div className="flex justify-center p-20"><Spinner /></div> : (
         <div className="space-y-6">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Leads / orçamentos" value={q.length} hint={`no período`} icon={<FileText className="size-4" />} />
-            <Stat label="Em negociação" value={negotiating} icon={<Handshake className="size-4" />} />
-            <Stat label="Conversão" value={q.length ? fmtPct(Math.round((won / q.length) * 10000)) : '—'} hint={`${won} fechados · ${contracts} contratos aceitos`} icon={<TrendingUp className="size-4" />} tone="gold" />
-            <Stat label="Pendências" value={t.pendingValidations + t.proofs + t.toSchedule} hint={<span className="space-x-2"><Link className="hover:text-white" to="/admin/validacoes">{t.pendingValidations} validações</Link><Link className="hover:text-white" to="/admin/pagamentos">{t.proofs} comprovantes</Link><Link className="hover:text-white" to="/admin/instalacoes">{t.toSchedule} a agendar</Link></span>} icon={<Clock className="size-4" />} tone="amber" />
+          <Section title="Comercial">
+            <Stat label="Propostas no período" value={q.length} hint={`${negotiating} em negociação`} icon={<FileText className="size-4" />} />
+            <Stat label="Conversão" value={q.length ? fmtPct(Math.round((won / q.length) * 10000)) : '—'} hint={`${won} fechadas no período`} icon={<TrendingUp className="size-4" />} tone="gold" />
+            <Stat label="Contratos aceitos" value={t.contractsCount} hint={`Valor contratado: ${fmtBRL(t.contractsValue)}`} icon={<Handshake className="size-4" />} />
             <Stat label="Clientes ativos" value={t.activeClients} hint={`${t.activeVehicles} veículos rastreados`} icon={<Car className="size-4" />} tone="green" />
-            <Stat label="MRR (receita recorrente)" value={fmtBRL(t.mrr)} hint="mensalidades de clientes ativos" icon={<TrendingUp className="size-4" />} tone="gold" />
-            <Stat label="Recebido (confirmado)" value={fmtBRL(t.received)} hint={`Previsto em aberto: ${fmtBRL(t.expected)}`} icon={<Wallet className="size-4" />} tone="green" />
-            <Stat label="Instalações agendadas" value={t.scheduled} icon={<Wrench className="size-4" />} />
-            {can('owner', 'financial') && <>
-              <Stat label="Investimento em equipamentos/instalação" value={fmtBRL(t.investment)} hint="clientes ativos" icon={<PiggyBank className="size-4" />} />
-              <Stat label="Resultado contratual estimado" value={fmtBRL(t.result)} hint="soma dos contratos ativos" icon={<BadgeCheck className="size-4" />} tone="green" />
-            </>}
-          </div>
+          </Section>
+          <Section title="Financeiro">
+            <Stat label="Recebido no período" value={fmtBRL(t.receivedPeriod)} hint={`Total confirmado: ${fmtBRL(t.receivedAll)}`} icon={<Wallet className="size-4" />} tone="green" />
+            <Stat label="Receita recorrente (MRR)" value={fmtBRL(t.mrr)} hint="mensalidades dos veículos ativos" icon={<TrendingUp className="size-4" />} tone="gold" />
+            <Stat label="A receber (em aberto)" value={fmtBRL(t.expected)} hint={`${t.dueSoon} vencem em 7 dias`} icon={<Clock className="size-4" />} />
+            <Stat label="Inadimplência" value={fmtBRL(t.overdueAmount)} hint={`${t.overdueCount} vencido(s) · ${fmtPct(t.defaultRateBp)} dos vencimentos`} icon={<AlertTriangle className="size-4" />} tone={t.overdueCount ? 'amber' : undefined} />
+          </Section>
+          {can('owner', 'financial') && <Section title="Resultado (estimado)">
+            <Stat label="Despesas recorrentes/mês" value={fmtBRL(t.expenses)} hint="franquia, fixos e chips dos veículos ativos" icon={<Receipt className="size-4" />} />
+            <Stat label="Lucro mensal estimado" value={fmtBRL(t.profitMonthly)} hint="MRR − despesas recorrentes" icon={<BadgeCheck className="size-4" />} tone={t.profitMonthly >= 0 ? 'green' : 'amber'} />
+            <Stat label="Resultado contratual" value={fmtBRL(t.result)} hint="soma dos contratos ativos" icon={<BadgeCheck className="size-4" />} />
+            <Stat label="Investimento" value={fmtBRL(t.investment)} hint={t.capitalAvail ? `Capital disponível: ${fmtBRL(t.capitalAvail)}` : 'equipamentos e instalação'} icon={<PiggyBank className="size-4" />} />
+          </Section>}
+          <Section title="Operação e estoque">
+            <Stat label="Rastreadores disponíveis" value={t.trackersFree} hint={`${t.chipsFree} chips · ${t.defective} com defeito`} icon={<Boxes className="size-4" />} tone={t.trackersFree < t.pendingInstall + t.pendingData ? 'amber' : undefined} />
+            <Stat label="Instalações" value={t.scheduled} hint={`agendadas · ${t.toSchedule} a agendar`} icon={<Wrench className="size-4" />} />
+            <Stat label="Veículos aguardando" value={t.pendingInstall + t.pendingData} hint={`${t.pendingData} sem cadastro · ${t.pendingInstall} a instalar`} icon={<Car className="size-4" />} />
+            <Stat label="Tickets abertos" value={t.ticketsOpen} hint={t.ticketsLate ? `${t.ticketsLate} com prazo vencido` : 'nenhum atrasado'} icon={<LifeBuoy className="size-4" />} tone={t.ticketsLate ? 'amber' : undefined} />
+          </Section>
+          <Card className="p-5">
+            <p className="mb-3 font-semibold">Pendências</p>
+            <div className="flex flex-wrap gap-2 text-sm">
+              {([['Comprovantes a conferir', t.proofs, '/admin/pagamentos'], ['Validações de parceiro', t.pendingValidations, '/admin/validacoes'], ['Frotas aguardando aprovação', t.fleetPending, '/admin/orcamentos'],
+                ['Instalações a agendar', t.toSchedule, '/admin/instalacoes'], ['Cadastros de veículos pendentes', t.pendingData, '/admin/veiculos'], ['Tickets em aberto', t.ticketsOpen, '/admin/tickets']] as const).map(([l, n, to]) => (
+                <Link key={l} to={to} className={`focus-ring inline-flex items-center gap-2 rounded-xl border px-3 py-2 transition hover:border-gold-500/50 ${n ? 'border-amber-400/30 bg-amber-400/10 text-amber-100' : 'border-white/10 text-ink-300'}`}>
+                  <span className="font-semibold">{n}</span>{l}
+                </Link>
+              ))}
+            </div>
+          </Card>
           {can('owner', 'financial') && (() => {
             const al: string[] = [];
-            if (t.overdueCount) al.push(`${t.overdueCount} pagamento(s) vencido(s): ${fmtBRL(t.overdueAmount)} (inadimplência ${fmtPct(t.defaultRateBp)} dos vencidos).`);
-            if (t.dueSoon) al.push(`${t.dueSoon} pagamento(s) vencem nos próximos 7 dias.`);
             if (t.capitalAvail > 0 && t.capitalNeeded > t.capitalAvail) al.push(`Capital insuficiente: instalações pendentes exigem ${fmtBRL(t.capitalNeeded)}, disponível ${fmtBRL(t.capitalAvail)}.`);
-            return al.length ? <Notice tone="warn" title="Alertas financeiros" className="mb-6">{al.map((a) => <p key={a}>{a}</p>)}</Notice> : null;
+            return al.length ? <Notice tone="warn" title="Alerta financeiro">{al.map((a) => <p key={a}>{a}</p>)}</Notice> : null;
           })()}
           <div className="grid gap-6 lg:grid-cols-[1.6fr_1fr]">
             <Card className="p-5"><p className="mb-4 font-semibold">Orçamentos {range > 90 ? 'por semana' : 'por dia'}</p><DailyBars data={daily} /></Card>

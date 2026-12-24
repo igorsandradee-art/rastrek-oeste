@@ -65,6 +65,8 @@ reset role;
 -- ===== OWNER B (outro tenant) =====
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
 select test.expect_count('select * from public.quotes', 0, 'owner B não vê orçamentos do tenant A');
+select test.expect_error($$select public.bill_vehicle(gen_random_uuid())$$, 'usuário não chama a geração de cobrança diretamente');
+select test.expect_error($$select public.staff_approve_margin((select id from public.quotes limit 1), 'mixed')$$, 'owner B não aprova margem de outro tenant');
 select test.expect_count('select * from public.customers', 0, 'owner B não vê clientes do tenant A');
 select test.expect_count('select * from public.tenant_costs', 1, 'owner B vê somente os próprios custos');
 select test.expect_count('select * from public.price_rules', 0, 'owner B não vê preços do tenant A');
@@ -147,6 +149,8 @@ select test.expect_count($$select * from public.quotes where id = '00000000-0000
 
 -- ===== OWNER A =====
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select test.expect_error($$update public.quotes set plan_selection = '{"i0":1}' where true$$, 'equipe não altera diretamente a seleção de planos do cliente');
+select test.expect_error($$update public.vehicles set monthly_cents = 1 where true$$, 'equipe não altera diretamente a mensalidade do veículo');
 select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'modelo com [PENDENTE] não pode ser aprovado');
 select test.expect_error($$select public.staff_delete_lead('00000000-0000-0000-0000-0000000000d1')$$, 'orçamento com pagamento não pode ser excluído');
 update public.tenant_members set role = 'installer' where user_id = '00000000-0000-0000-0000-0000000000a1';

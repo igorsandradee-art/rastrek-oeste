@@ -1,5 +1,5 @@
 import { db, HttpError, must, newToken, sha256, randomCode, loadPricingConfig, str, optStr, logEvent, notify, rateLimit } from './core';
-import { priceQuote, toPublic, channelFor, type Tier, type ManualOverride, type QuoteResult } from '../../../src/shared/pricing';
+import { priceQuote, toPublic, channelFor, composeTier, normalizeSelection, selectionPlan, type Tier, type PlanKey, type Selection, type PublicQuote, type ManualOverride, type QuoteResult, type QuoteItemInput, type Channel } from '../../../src/shared/pricing';
 import { normalizePhone, isCPF, isCNPJ, onlyDigits, isEmail, isPlate, normalizePlate, fmtDoc, fmtPhone } from '../../../src/shared/validators';
 import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
 import { renderContract } from '../../../src/shared/contract';
@@ -12,7 +12,7 @@ const DAY = 86400000;
 export interface CreateQuoteInput {
   customer_type: 'pf' | 'pj' | 'frota'; contact_name: string; company_name?: string; trade_name?: string; responsible_name?: string;
   document?: string; whatsapp: string; email?: string; city: string; partner_link: (typeof PARTNER_LINKS)[number];
-  partner_offer_id?: string; term: number;
+  partner_offer_id?: string; term: number; selection?: Selection;
   items: { category_id: string; brand_id?: string; brand_name?: string; model_id?: string; model_name?: string; year?: number; quantity: number }[];
   consent: boolean; ref?: string; utm_source?: string; utm_medium?: string; utm_campaign?: string;
 }
@@ -51,13 +51,48 @@ export function validateQuoteInput(b: any): CreateQuoteInput {
     city, partner_link, partner_offer_id: optStr(b.partner_offer_id, 40) ?? undefined, term, items, consent: true,
     ref: optStr(b.ref, 40)?.toLowerCase() ?? undefined, utm_source: optStr(b.utm_source, 80) ?? undefined,
     utm_medium: optStr(b.utm_medium, 80) ?? undefined, utm_campaign: optStr(b.utm_campaign, 80) ?? undefined,
+    selection: b.selection && typeof b.selection === 'object' ? parseSelection(b.selection) : undefined,
   };
 }
 
-function totalsFor(pr: QuoteResult, tier: Tier | null) {
+function totalsFor(pr: QuoteResult, tier: PlanKey | null) {
   if (!tier) return { adhesion_total_cents: null, monthly_total_cents: null, contract_total_cents: null };
-  const t = pr.tiers[tier];
+  const t = (pr.tiers as any)[tier];
   return { adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
+}
+
+type ManualOpts = { manualDiscountBp?: number; overrides?: ManualOverride[]; marginOverride?: boolean };
+/**
+ * Calcula a proposta no prazo pedido, os demais prazos (para a troca instantânea no navegador) e a combinação
+ * de planos por veículo. É a validação definitiva: tudo que é gravado ou contratado passa por aqui.
+ */
+export function pricingBundle(cfg: any, items: QuoteItemInput[], channel: Channel, term: number, selection: Selection | null, manual?: ManualOpts) {
+  const run = (t: number) => {
+    const pr = priceQuote(cfg, { items, channel, term: t, manualDiscountBp: manual?.manualDiscountBp, overrides: manual?.overrides });
+    if (manual?.marginOverride) for (const k of ['essencial', 'premium'] as Tier[]) {
+      const tr = pr.tiers[k];
+      // Nunca libera condição com prejuízo: todas as linhas precisam de resultado positivo.
+      if (tr.reason === 'below_margin' && tr.lines.length && tr.lines.every((l) => l.internal.unitResult > 0)) {
+        tr.available = true; tr.reason = undefined; for (const l of tr.lines) l.internal.ok = true;
+      }
+    }
+    return pr;
+  };
+  const pr = run(term);
+  const pub = toPublic(pr) as PublicQuote;
+  const special = !!(manual?.overrides?.length || manual?.manualDiscountBp || manual?.marginOverride);
+  if (!special) {
+    pub.byTerm = {};
+    for (const t of cfg.allowedTerms as number[]) {
+      const x = t === term ? pub : toPublic(run(t));
+      pub.byTerm[String(t)] = { essencial: x.tiers.essencial, premium: x.tiers.premium, alternativeTerms: x.alternativeTerms };
+    }
+  }
+  const sel = normalizeSelection(pr.tiers.essencial, pr.tiers.premium, selection);
+  pub.selection = sel;
+  pub.tiers.mixed = composeTier(pub.tiers.essencial, pub.tiers.premium, sel, term) as any;
+  (pr.tiers as any).mixed = composeTier(pr.tiers.essencial, pr.tiers.premium, sel, term);
+  return { pr, pub, sel, plan: selectionPlan(pr.tiers.essencial, pr.tiers.premium, sel) };
 }
 
 export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta: {
@@ -95,19 +130,9 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
 
   const channel = channelFor(input.partner_link);
   const keyed = input.items.map((it, idx) => ({ ...it, key: `i${idx}` }));
-  const pr = priceQuote(cfg, {
-    items: keyed.map((i) => ({ key: i.key, category_id: i.category_id, quantity: i.quantity })), channel, term,
-    manualDiscountBp: meta.manual?.manualDiscountBp, overrides: meta.manual?.overrides,
-  });
-  // Ofertas manuais abaixo da margem só com autorização explícita do proprietário
-  if (meta.manual?.marginOverride) {
-    for (const t of ['essencial', 'premium'] as Tier[]) {
-      const tr = pr.tiers[t];
-      // Nunca libera condição com prejuízo: todas as linhas precisam de resultado positivo.
-      if (tr.reason === 'below_margin' && tr.lines.length && tr.lines.every((l) => l.internal.unitResult > 0)) { tr.available = true; tr.reason = undefined; }
-    }
-  }
-  const pub = toPublic(pr);
+  // Ofertas manuais abaixo da margem só com autorização explícita do proprietário (tratado em pricingBundle).
+  const { pr, pub, sel } = pricingBundle(cfg, keyed.map((i) => ({ key: i.key, category_id: i.category_id, quantity: i.quantity })), channel, term,
+    input.selection ?? null, meta.manual);
   const anyAvailable = pr.tiers.essencial.available || pr.tiers.premium.available;
   const custom = pr.customItemKeys.length > 0 || !anyAvailable;
 
@@ -126,7 +151,7 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
       trade_name: input.trade_name ?? null, responsible_name: input.responsible_name ?? null, document: input.document ?? null,
       whatsapp: input.whatsapp, email: input.email ?? null, city: input.city,
       partner_link: input.partner_link, partner_offer_label: offerLabel, requested_channel: channel, channel, term_months: term,
-      pricing: pub, has_custom_items: pr.customItemKeys.length > 0,
+      pricing: pub, plan_selection: sel, has_custom_items: pr.customItemKeys.length > 0,
       quote_status: custom ? 'custom_analysis' : 'generated',
       ref_code: input.ref ?? null, utm_source: input.utm_source ?? null, utm_medium: input.utm_medium ?? null, utm_campaign: input.utm_campaign ?? null,
       consent_at: new Date().toISOString(), consent_version: s.consent_version,
@@ -201,15 +226,22 @@ async function tenantBundle(tenantId: string) {
 }
 
 const num = (c: number) => fmtBRL(c).replace(/^R\$\s?/, '').trim();
-const PLAN = (t: string) => (t === 'premium' ? 'Premium' : 'Essencial');
+const PLAN = (t: string) => (t === 'premium' ? 'Premium' : t === 'mixed' ? 'Personalizado por veículo' : 'Essencial');
+/** Seleção enviada pelo navegador: somente chaves de item (i0, i1…) e quantidades inteiras; limites aplicados no cálculo. */
+function parseSelection(raw: any): Selection {
+  const out: Selection = {};
+  for (const [k, v] of Object.entries(raw ?? {}).slice(0, 200)) if (/^i\d{1,3}$/.test(k)) out[k] = Math.max(0, Math.min(100000, Math.trunc(Number(v) || 0)));
+  return out;
+}
 
 /** Metadados do sistema anterior ({nome}, {bens}…), para reaproveitar o contrato oficial sem reescrevê-lo. */
 function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: string) {
   const pj = customer?.person_type === 'pj';
   const phone = fmtPhone(customer?.phone);
-  const lineMonthly = new Map<string, number>((tr.lines ?? []).map((l: any) => [l.category_id, l.unitMonthly]));
+  const lineMonthly = new Map<string, number>((tr.lines ?? []).map((l: any) => [`${l.category_name}|${l.appliedTier}`, l.unitMonthly]));
+  const vMonthly = (v: any) => v.monthly_cents ?? lineMonthly.get(`${v.category_name}|${v.tier ?? q.selected_tier}`);
   const bens = vehicles.length ? [`Total de Rastreadores Instalados: ${vehicles.length} unidade(s).`, '',
-    ...vehicles.map((v) => `Placa: ${v.plate ?? 'a cadastrar'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(q.selected_tier)}${lineMonthly.has(v.category_id) ? ` (R$ ${num(lineMonthly.get(v.category_id)!)}/mês)` : ''}`)].join('\n') : '';
+    ...vehicles.map((v) => `Placa: ${v.plate ?? 'a cadastrar'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(v.tier ?? q.selected_tier)}${vMonthly(v) != null ? ` (R$ ${num(vMonthly(v)!)}/mês)` : ''}`)].join('\n') : '';
   const dd = Number(q.contract_data?.due_day);
   const due = dd >= 1 && dd <= 28 ? `Todo dia ${dd}` : '';
   return {
@@ -225,12 +257,13 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
 }
 
 function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
-  const t = q.selected_tier as Tier;
-  const tr = q.pricing.tiers[t];
+  const t = q.selected_tier as PlanKey;
+  const tr = q.pricing.tiers[t] ?? q.pricing.tiers.mixed;
+  const hasPremium = t === 'premium' || (t === 'mixed' && (tr.lines ?? []).some((l: any) => l.appliedTier === 'premium'));
   const addr = customer ? [`${customer.address_street ?? ''}, ${customer.address_number ?? ''}`, customer.address_complement, customer.address_district,
     `${customer.address_city ?? ''}/${customer.address_state ?? ''}`, customer.address_zip ? `CEP ${customer.address_zip}` : null].filter(Boolean).join(' — ') : '';
-  const benefits = bundle.benefits.filter((b: any) => b.scope === t || b.scope === 'general' || b.scope === 'campaign' || (t === 'premium' && b.scope === 'essencial'))
-    .map((b: any) => `• ${b.title}${b.conditional && b.condition_note ? ` (${b.condition_note})` : ''}`).join('\n');
+  const benefits = bundle.benefits.filter((b: any) => b.scope === 'essencial' || b.scope === 'general' || b.scope === 'campaign' || (hasPremium && b.scope === 'premium'))
+    .map((b: any) => `• ${b.title}${b.conditional && b.condition_note ? ` (${b.condition_note})` : ''}${t === 'mixed' && b.scope === 'premium' ? ' — somente nos veículos do plano Premium' : ''}`).join('\n');
   const s = bundle.settings;
   return {
     'empresa.nome': bundle.tenant.legal_name || bundle.tenant.name, 'empresa.documento': bundle.tenant.document ? fmtDoc(bundle.tenant.document) : '',
@@ -238,9 +271,9 @@ function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
     'contratante.nome': customer?.name ?? '', 'contratante.fantasia': customer?.trade_name ?? '', 'contratante.documento': fmtDoc(customer?.document),
     'contratante.responsavel': customer?.responsible_name ?? customer?.name ?? '', 'contratante.responsavel_documento': fmtDoc(customer?.responsible_document ?? customer?.document),
     'contratante.endereco': addr, 'contratante.telefone': fmtPhone(customer?.phone), 'contratante.email': customer?.email ?? '',
-    'plano.nome': t === 'premium' ? 'Premium' : 'Essencial', 'plano.prazo': String(q.term_months),
+    'plano.nome': PLAN(t), 'plano.prazo': String(q.term_months),
     'plano.adesao': fmtBRL(tr.adhesion), 'plano.mensalidade': fmtBRL(tr.monthly), 'plano.total_contrato': fmtBRL(tr.contractTotal),
-    'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ')} ${v.year ?? ''} — Placa ${v.plate ?? '—'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''}`).join('\n'),
+    'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ') || v.category_name || 'Veículo'} ${v.year ?? ''} — Placa ${v.plate ?? 'a cadastrar'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''} — Plano ${PLAN(v.tier ?? t)}${v.monthly_cents != null ? ` (${fmtBRL(v.monthly_cents)}/mês)` : ''}`).join('\n'),
     'veiculos.quantidade': String(vehicles.length), beneficios: benefits, 'proposta.codigo': q.code,
     data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' }),
     ...legacyVars(q, tr, customer, vehicles, addr),
@@ -302,7 +335,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
       code: q.code, created_at: q.created_at, valid_until: q.valid_until, customer_type: q.customer_type, contact_name: q.contact_name,
       company_name: q.company_name, trade_name: q.trade_name, responsible_name: q.responsible_name, city: q.city,
       partner_link: q.partner_link, partner_offer_label: q.partner_offer_label, channel: q.channel, requested_channel: q.requested_channel,
-      term_months: q.term_months, selected_tier: q.selected_tier, has_custom_items: q.has_custom_items,
+      term_months: q.term_months, selected_tier: q.selected_tier, has_custom_items: q.has_custom_items, is_special: !!q.is_manual,
       quote_status: q.quote_status, partner_status: q.partner_status, contract_status: q.contract_status, payment_status: q.payment_status,
       installation_status: q.installation_status, client_status: q.client_status, stage,
       whatsapp_hint: `••••${onlyDigits(q.whatsapp).slice(-4).replace(/\d/g, '•')}`.slice(0, 8),
@@ -320,28 +353,35 @@ export async function getProposal(token: string, verifyCode: string | null) {
   };
 }
 
-async function reprice(q: any, opts: { term?: number; channel?: string }) {
-  const tenant = (await db().from('tenants').select('id,slug,name,code_prefix').eq('id', q.tenant_id).single()).data as Tenant;
-  const cfg = await loadPricingConfig(tenant.id);
-  const items = must(await db().from('quote_items').select('id,category_id,quantity,sort').eq('quote_id', q.id).order('sort')) as any[];
+async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null }) {
+  const sb = db();
+  const [cfg, itemsR] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('quote_items').select('id,category_id,quantity,sort').eq('quote_id', q.id).order('sort')]);
+  const items = must(itemsR) as any[];
   const term = opts.term ?? q.term_months;
   if (!cfg.allowedTerms.includes(term)) throw new HttpError(422, 'Prazo indisponível');
   const channel = (opts.channel ?? q.channel) as any;
   const keyed = items.map((i, idx) => ({ id: i.id, key: `i${idx}`, category_id: i.category_id, quantity: i.quantity }));
-  const pr = priceQuote(cfg, { items: keyed, channel, term });
-  const pub = toPublic(pr);
-  const sb = db();
-  must(await sb.from('quotes').update({
-    pricing: pub, term_months: term, channel, valid_until: new Date(Date.now() + cfg.settings.proposal_validity_days * DAY).toISOString(),
-    quote_status: pr.customItemKeys.length || !(pr.tiers.essencial.available || pr.tiers.premium.available) ? 'custom_analysis' : q.quote_status === 'expired' ? 'generated' : q.quote_status,
-    ...(q.selected_tier ? totalsFor(pr, pr.tiers[q.selected_tier as Tier].available ? q.selected_tier : null) : {}),
-    ...(q.selected_tier && !pr.tiers[q.selected_tier as Tier].available ? { selected_tier: null } : {}),
-  }).eq('id', q.id));
-  for (const k of keyed) {
-    await sb.from('quote_items').update({ pricing: { key: k.key, essencial: pub.tiers.essencial.lines.find((l) => l.key === k.key) ?? null, premium: pub.tiers.premium.lines.find((l) => l.key === k.key) ?? null } }).eq('id', k.id);
-  }
-  must(await sb.from('quote_financials').upsert({ quote_id: q.id, tenant_id: q.tenant_id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
-    snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: new Date().toISOString() }, computed_at: new Date().toISOString() }));
+  const selection = opts.selection !== undefined ? opts.selection : (q.plan_selection ?? q.pricing?.selection ?? null);
+  const { pr, pub, sel } = pricingBundle(cfg, keyed, channel, term, selection, undefined);
+  const plan = q.selected_tier as PlanKey | null;
+  const tierOk = (k: PlanKey) => !!(pr.tiers as any)[k]?.available;
+  const changed = term !== q.term_months || channel !== q.channel || JSON.stringify(sel) !== JSON.stringify(q.plan_selection ?? {});
+  const now = new Date().toISOString();
+  await Promise.all([
+    sb.from('quotes').update({
+      pricing: pub, plan_selection: sel, term_months: term, channel, valid_until: new Date(Date.now() + cfg.settings.proposal_validity_days * DAY).toISOString(),
+      quote_status: pr.customItemKeys.length || !(pr.tiers.essencial.available || pr.tiers.premium.available) ? 'custom_analysis' : q.quote_status === 'expired' ? 'generated' : q.quote_status,
+      ...(plan ? totalsFor(pr, tierOk(plan) ? plan : null) : {}),
+      ...(plan && !tierOk(plan) ? { selected_tier: null } : {}),
+      // Aprovações valem para a condição aprovada: mudou prazo/planos, volta para conferência.
+      ...(changed && !q.is_manual ? { margin_override: false, fleet_approved_at: null, fleet_approved_by: null } : {}),
+    }).eq('id', q.id).then(must),
+    ...keyed.map((k) => sb.from('quote_items').update({ pricing: { key: k.key, essencial: pub.tiers.essencial.lines.find((l) => l.key === k.key) ?? null,
+      premium: pub.tiers.premium.lines.find((l) => l.key === k.key) ?? null, premium_units: sel[k.key] ?? 0 } }).eq('id', k.id).then(must)),
+    sb.from('quote_financials').upsert({ quote_id: q.id, tenant_id: q.tenant_id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
+      snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: now }, computed_at: now }).then(must),
+  ]);
+  Object.assign(q, { pricing: pub, plan_selection: sel, term_months: term, channel });
   return pr;
 }
 
@@ -382,12 +422,11 @@ export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true'
 
 export async function proposalAction(token: string, body: any, meta: { ip_hash: string; user_agent: string }) {
   const sb = db();
-  const q = await loadByToken(token);
+  const [q] = await Promise.all([loadByToken(token), rateLimit(`act:${meta.ip_hash}`, 60, 600)]);
   const action = str(body.action, 40);
   const verify = str(body.verify, 10) || null;
   const stage = stageOf(q);
   const tenantId = q.tenant_id;
-  await rateLimit(`act:${meta.ip_hash}`, 60, 600);
   // Modo demonstração: contratação e pagamentos bloqueados no servidor (não depende do navegador).
   if (contractingBlocked() && BLOCKED_ACTIONS.has(action)) throw new HttpError(403, 'Contratação e pagamentos estão bloqueados nesta versão de demonstração.');
 
@@ -398,20 +437,35 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       return { ok: true };
     }
     case 'change_term':
+    case 'set_plan':
     case 'renew': {
       if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'A proposta já está em contratação');
-      const term = action === 'renew' ? q.term_months : Number(body.term);
-      await reprice(q, { term });
-      await logEvent(tenantId, q.id, action, action === 'renew' ? 'Cliente renovou a proposta' : `Cliente alterou o prazo para ${term} meses`);
-      return { ok: true };
+      const term = action === 'renew' ? q.term_months : Number(body.term ?? q.term_months);
+      const selection = action === 'set_plan' && body.selection && typeof body.selection === 'object' ? parseSelection(body.selection) : undefined;
+      if (q.is_manual && (term !== q.term_months || selection !== undefined)) throw new HttpError(409, 'Proposta com condição especial: fale com a nossa equipe para alterar prazo ou planos.');
+      const before = { term: q.term_months, sel: JSON.stringify(q.plan_selection ?? {}) };
+      const pr = await reprice(q, { term, selection });
+      const msg = action === 'renew' ? 'Cliente renovou a proposta' : before.term !== term ? `Cliente alterou o prazo para ${term} meses` : 'Cliente ajustou os planos por veículo';
+      if (action === 'renew' || before.term !== term || before.sel !== JSON.stringify(q.plan_selection)) await logEvent(tenantId, q.id, action, msg, { term, selection: q.plan_selection });
+      return { ok: true, pricing: q.pricing, term: q.term_months, plan: selectionPlan(pr.tiers.essencial, pr.tiers.premium, q.plan_selection) };
     }
     case 'request_contract': {
-      const tier = body.tier as Tier;
-      if (!['essencial', 'premium'].includes(tier)) throw new HttpError(422, 'Plano inválido');
       if (stage === 'expired') throw new HttpError(409, 'Proposta expirada. Atualize a proposta para continuar.');
       if (q.has_custom_items || q.quote_status === 'custom_analysis') throw new HttpError(409, 'Esta proposta requer análise personalizada da equipe');
       if (q.contract_status !== 'not_started' || q.partner_status === 'pending') throw new HttpError(409, 'Contratação já solicitada');
-      const t = q.pricing.tiers[tier];
+      // Seleção por veículo (ou plano único, compatível com versões anteriores). Recalcula com preços vigentes antes de contratar.
+      let selection: Selection | null = body.selection && typeof body.selection === 'object' ? parseSelection(body.selection) : null;
+      if (!selection && body.tier) {
+        if (!['essencial', 'premium'].includes(body.tier)) throw new HttpError(422, 'Plano inválido');
+        selection = Object.fromEntries((q.pricing.tiers.premium?.lines ?? []).map((l: any) => [l.key, body.tier === 'premium' && l.appliedTier === 'premium' ? l.quantity : 0]));
+      }
+      if (!selection) selection = q.plan_selection ?? {};
+      const reqTerm = Number(body.term ?? q.term_months);
+      if (q.is_manual && (reqTerm !== q.term_months || JSON.stringify(normalizeSelection(q.pricing.tiers.essencial, q.pricing.tiers.premium, selection)) !== JSON.stringify(q.plan_selection ?? normalizeSelection(q.pricing.tiers.essencial, q.pricing.tiers.premium, {}))))
+        throw new HttpError(409, 'Proposta com condição especial: fale com a nossa equipe para alterar prazo ou planos.');
+      if (!q.is_manual) await reprice(q, { term: reqTerm, selection });
+      const tier = selectionPlan(q.pricing.tiers.essencial, q.pricing.tiers.premium, q.plan_selection ?? {}) as PlanKey;
+      const t = q.pricing.tiers[tier] ?? q.pricing.tiers.mixed;
       if (!t?.available) throw new HttpError(409, 'Plano indisponível para esta proposta');
       // Proteção financeira no servidor: margem entre a mínima e a saudável exige aprovação administrativa.
       if (!q.margin_override) {
@@ -433,18 +487,19 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
         throw new HttpError(409, 'Propostas de frota passam por aprovação comercial e conferência de equipamentos. Nossa equipe entrará em contato em breve.');
       }
       const totals = { selected_tier: tier, adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
+      if (tier === 'mixed') (totals as any).pricing = q.pricing; // mantém a composição gravada
       if (needsPartnerValidation(q.channel) && q.partner_status !== 'approved') {
         const s = (await sb.from('tenant_settings').select('partner_validation_hours').eq('tenant_id', tenantId).single()).data as any;
         const due = new Date(Date.now() + s.partner_validation_hours * 3600000).toISOString();
         const slugs = q.channel === 'combo' ? ['xgs', 'marte'] : [q.channel];
         must(await sb.from('partner_validations').insert(slugs.map((p: string) => ({ tenant_id: tenantId, quote_id: q.id, partner_slug: p, offer_label: p === 'xgs' ? q.partner_offer_label : null, due_at: due }))));
         must(await sb.from('quotes').update({ ...totals, partner_status: 'pending', pipeline_stage: 'contratacao', quote_status: 'negotiating' }).eq('id', q.id));
-        await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${tier} e aguarda validação do parceiro`);
+        await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${PLAN(tier)} e aguarda validação do parceiro`);
         await notify(tenantId, 'partner_validation', 'Validação de parceiro pendente', `${q.company_name || q.contact_name} — ${q.code} (${slugs.join(' + ').toUpperCase()})`, '/admin/validacoes');
         return { ok: true, pending: true };
       }
       must(await sb.from('quotes').update({ ...totals, contract_status: 'data_pending', pipeline_stage: 'contratacao', quote_status: 'negotiating' }).eq('id', q.id));
-      await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${tier}`);
+      await logEvent(tenantId, q.id, 'contract_requested', `Cliente escolheu o plano ${PLAN(tier)}`, { selection: q.plan_selection, term: q.term_months });
       await notify(tenantId, 'contract_requested', 'Cliente quer contratar', `${q.company_name || q.contact_name} — ${q.code}`, `/admin/orcamentos/${q.id}`);
       return { ok: true };
     }
@@ -524,15 +579,23 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       } else customerId = (must(await sb.from('customers').insert(customerRow).select('id').single()) as any).id;
 
       must(await sb.from('vehicles').delete().eq('quote_id', q.id).in('status', ['pending_install', 'pending_data']));
-      const tierOf = (it: any) => it.pricing?.[q.selected_tier]?.appliedTier ?? q.selected_tier;
+      // Plano de cada unidade: as primeiras N unidades do item ficam no Premium (N = seleção por veículo).
+      const used = new Map<string, number>();
+      const unitPlan = (it: any) => {
+        const n = used.get(it.id) ?? 0; used.set(it.id, n + 1);
+        const prem = q.selected_tier === 'premium' ? (it.pricing?.premium?.appliedTier === 'premium' ? it.quantity : 0)
+          : q.selected_tier === 'mixed' ? Number(q.plan_selection?.[it.pricing?.key] ?? 0) : 0;
+        const tier: Tier = n < prem && it.pricing?.premium?.appliedTier === 'premium' ? 'premium' : 'essencial';
+        return { tier, monthly_cents: it.pricing?.[tier]?.unitMonthly ?? null };
+      };
       const vrows = vs.length ? vs.map((v: any) => {
         const it = items.find((i) => i.id === v.quote_item_id)!;
         return { tenant_id: tenantId, customer_id: customerId, quote_id: q.id, quote_item_id: it.id, category_id: it.category_id, category_name: it.category_name,
           brand_name: optStr(v.brand_name, 60) ?? it.brand_name, model_name: optStr(v.model_name, 80) ?? it.model_name, year: Number(v.year),
-          plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), tier: tierOf(it),
+          plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), ...unitPlan(it),
           status: 'pending_install', data_submitted_at: new Date().toISOString() };
       }) : items.flatMap((it) => Array.from({ length: it.quantity }, () => ({ tenant_id: tenantId, customer_id: customerId, quote_id: q.id, quote_item_id: it.id,
-          category_id: it.category_id, category_name: it.category_name, brand_name: it.brand_name, model_name: it.model_name, year: it.year, tier: tierOf(it), status: 'pending_data' })));
+          category_id: it.category_id, category_name: it.category_name, brand_name: it.brand_name, model_name: it.model_name, year: it.year, ...unitPlan(it), status: 'pending_data' })));
       for (let i = 0; i < vrows.length; i += 500) {
         const r = await sb.from('vehicles').insert(vrows.slice(i, i + 500));
         if (r.error) throw new HttpError(r.error.code === '23505' ? 409 : 500, r.error.code === '23505' ? 'Placa ou chassi já cadastrado em outro contrato' : 'Falha ao registrar veículos');

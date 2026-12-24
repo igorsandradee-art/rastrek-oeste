@@ -19,7 +19,7 @@ export interface Proposal {
   quote: {
     code: string; created_at: string; valid_until: string; customer_type: 'pf' | 'pj' | 'frota'; contact_name: string; company_name: string | null; trade_name: string | null;
     responsible_name: string | null; city: string | null; partner_link: string; partner_offer_label: string | null; channel: string; requested_channel: string;
-    term_months: number; selected_tier: 'essencial' | 'premium' | null; has_custom_items: boolean; quote_status: string; partner_status: string; contract_status: string;
+    term_months: number; selected_tier: 'essencial' | 'premium' | 'mixed' | null; is_special?: boolean; has_custom_items: boolean; quote_status: string; partner_status: string; contract_status: string;
     payment_status: string; installation_status: string; client_status: string; stage: string;
   };
   items: ProposalItem[]; pricing: PublicQuote; benefits: Benefit[]; campaign: PublicConfig['campaign'];

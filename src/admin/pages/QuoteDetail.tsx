@@ -53,7 +53,9 @@ export default function QuoteDetail() {
   };
   const sendWa = (t: WaTemplate) => window.open(waTo(q.whatsapp, waMessage(t, q, brand, link)), '_blank', 'noopener');
   const pending = pv.find((v) => v.status === 'pending');
-  const tiers = (['essencial', 'premium'] as const).filter((t) => q.pricing?.tiers?.[t]);
+  // Inclui a combinação por veículo escolhida pelo cliente ("mixed") quando ela difere dos planos únicos.
+  const tiers = (['essencial', 'premium', 'mixed'] as const).filter((t) => q.pricing?.tiers?.[t] && (t !== 'mixed' || q.selected_tier === 'mixed' || (q.pricing.tiers.mixed.premiumUnits > 0 && q.pricing.tiers.mixed.plan === 'mixed')));
+  const TL: Record<string, string> = { essencial: 'Essencial', premium: 'Premium', mixed: 'Por veículo (cliente)' };
   const snap = fin?.snapshot?.result;
 
   return (
@@ -147,21 +149,22 @@ export default function QuoteDetail() {
           </Card>
 
           <Card className="overflow-x-auto p-5">
-            <p className="mb-3 font-semibold">Condições ({q.term_months} meses){q.selected_tier && <span className="ml-2 text-sm font-normal text-gold-300">Plano escolhido: {q.selected_tier}</span>}</p>
+            <p className="mb-3 font-semibold">Condições ({q.term_months} meses){q.selected_tier && <span className="ml-2 text-sm font-normal text-gold-300">Plano escolhido: {TL[q.selected_tier] ?? q.selected_tier}</span>}</p>
             <table className="w-full min-w-[480px] text-sm">
               <thead><tr className="text-left text-xs text-ink-400"><th className="py-1">Plano</th><th className="text-right">Adesão</th><th className="text-right">Mensal</th><th className="text-right">Convencional</th><th className="text-right">Total contrato</th>{snap && <><th className="text-right">Resultado</th><th className="text-right">Margem</th><th className="text-right">Payback</th></>}</tr></thead>
               <tbody>
                 {tiers.map((t) => { const p = q.pricing.tiers[t]; const s = snap?.tiers?.[t]; return (
                   <tr key={t} className="border-t border-white/5">
-                    <td className="py-2 capitalize">{t} {!p.available && <Badge tone="red">indisponível</Badge>}</td>
+                    <td className="py-2">{TL[t]} {!p.available && <Badge tone="red">indisponível</Badge>}</td>
                     <td className="text-right">{fmtBRL(p.adhesion)}</td><td className="text-right font-semibold">{fmtBRL(p.monthly)}</td><td className="text-right text-ink-400">{fmtBRL(p.convMonthly)}</td><td className="text-right">{fmtBRL(p.contractTotal)}</td>
                     {snap && <><td className={`text-right ${s?.internal?.ok ? 'text-emerald-300' : 'text-red-300'}`}>{fmtBRL(s?.internal?.result)}</td><td className="text-right">{fmtPct(s?.internal?.marginBp ?? 0)}</td><td className="text-right">{s?.internal?.paybackMonths ? `${s.internal.paybackMonths}º mês` : '—'}</td></>}
                   </tr>); })}
               </tbody>
             </table>
-            {snap && (['essencial', 'premium'] as const).filter((t) => snap.tiers?.[t]?.internal?.status === 'approval').map((t) => (
+            {tiers.some((t) => t === 'mixed') && <p className="mt-2 text-xs text-ink-300">Escolha do cliente: {(q.pricing.tiers.mixed.lines ?? []).map((l: any) => `${l.quantity}× ${l.category_name} ${l.appliedTier === 'premium' ? 'Premium' : 'Essencial'}`).join(' · ')}</p>}
+            {snap && (['essencial', 'premium', 'mixed'] as const).filter((t) => tiers.includes(t) && snap.tiers?.[t]?.internal?.status === 'approval').map((t) => (
               <div key={t} className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">
-                <span>Plano {t === 'premium' ? 'Premium' : 'Essencial'}: margem de {fmtPct(snap.tiers[t].internal.marginBp)} — entre a mínima e a saudável, requer aprovação administrativa.</span>
+                <span>Plano {TL[t]}: margem de {fmtPct(snap.tiers[t].internal.marginBp)} — entre a mínima e a saudável, requer aprovação administrativa.</span>
                 {q.margin_override ? <span className="font-semibold text-emerald-300">Aprovado</span>
                   : can('owner') && <Button size="sm" loading={busy === 'staff_approve_margin'} onClick={() => confirm('Aprovar esta margem para contratação?') && rpc('staff_approve_margin', { p_quote: q.id, p_tier: t }, 'Margem aprovada')}>Aprovar margem</Button>}
               </div>))}

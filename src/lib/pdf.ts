@@ -79,14 +79,15 @@ function section(doc: jsPDF, y: number, label: string) {
 }
 function ensure(doc: jsPDF, y: number, need: number) { if (y + need > 278) { doc.addPage(); return 20; } return y; }
 
-const tierName = (t: string) => (t === 'premium' ? 'Premium' : 'Essencial');
+const tierName = (t: string) => (t === 'premium' ? 'Premium' : t === 'mixed' ? 'Plano escolhido por veículo' : 'Essencial');
 const benefitsFor = (all: Benefit[], tier: 'essencial' | 'premium') =>
   all.filter((b) => b.scope === tier || b.scope === 'general' || b.scope === 'campaign');
 
-export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | 'premium') {
+export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | 'premium' | 'mixed') {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const q = p.quote; const corp = q.customer_type !== 'pf';
-  const tiers = (mode === 'compare' ? (['essencial', 'premium'] as const) : [mode]).filter((t) => p.pricing.tiers[t].available);
+  const T = p.pricing.tiers as Record<string, any>;
+  const tiers = (mode === 'compare' ? ['essencial', 'premium'] : [mode]).filter((t) => T[t]?.available) as ('essencial' | 'premium' | 'mixed')[];
   await header(doc, p.company, corp ? 'PROPOSTA CORPORATIVA' : 'PROPOSTA COMERCIAL', `Nº ${q.code}`);
   let y = 50;
   // Destinatário + dados
@@ -126,8 +127,8 @@ export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | '
   if (!tiers.length) {
     doc.setFontSize(10); doc.setTextColor(...INK); doc.text('Esta proposta requer análise personalizada. Nossa equipe enviará as condições.', M, y + 4); y += 10;
   } else {
-    const row = (label: string, f: (t: (typeof p.pricing.tiers)['essencial']) => string) => [label, ...tiers.map((t) => f(p.pricing.tiers[t]))];
-    const hasDisc = tiers.some((t) => p.pricing.tiers[t].monthlySavings > 0);
+    const row = (label: string, f: (t: (typeof p.pricing.tiers)['essencial']) => string) => [label, ...tiers.map((t) => f(T[t]))];
+    const hasDisc = tiers.some((t) => T[t].monthlySavings > 0);
     const body = [
       row('Adesão única', (t) => fmtBRL(t.adhesion)),
       ...(hasDisc ? [row('Mensalidade convencional', (t) => fmtBRL(t.convMonthly))] : []),
@@ -154,10 +155,13 @@ export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | '
     if (corp || p.items.length > 1) {
       y = section(doc, ensure(doc, y, 30), 'Detalhamento por veículo');
       const rows: string[][] = [];
-      for (const it of p.items) for (const t of tiers) {
-        const l = it.pricing?.[t]; if (!l) continue;
+      for (const [idx, it] of p.items.entries()) for (const t of tiers) {
+        const ls: any[] = t === 'mixed' ? T.mixed.lines.filter((x: any) => x.key === (it.pricing?.key ?? `i${idx}`)) : [it.pricing?.[t]].filter(Boolean);
+        for (const l of ls) {
         rows.push([[it.brand_name, it.model_name].filter(Boolean).join(' ') || '—', it.category_name, String(it.quantity), tierName(l.appliedTier) + (l.premiumFallback ? '*' : ''),
           fmtBRL(l.unitAdhesion), l.unitConvMonthly > l.unitMonthly ? `${fmtBRL(l.unitMonthly)} (de ${fmtBRL(l.unitConvMonthly)})` : fmtBRL(l.unitMonthly), fmtBRL(l.monthly)]);
+        if (t === 'mixed') rows[rows.length - 1][2] = String(l.quantity);
+        }
       }
       autoTable(doc, {
         startY: y, head: [['Veículo', 'Categoria', 'Qtd', 'Plano', 'Adesão un.', 'Mensal un.', 'Mensal total']], body: rows, theme: 'striped', margin: { left: M, right: M },
@@ -170,9 +174,10 @@ export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | '
   }
 
   // Benefícios
-  for (const t of tiers.length ? tiers : (['essencial'] as const)) {
+  const bTiers = tiers.includes('mixed') ? (T.mixed.premiumUnits > 0 ? ['essencial', 'premium'] : ['essencial']) as ('essencial' | 'premium')[] : (tiers.length ? tiers : ['essencial']) as ('essencial' | 'premium')[];
+  for (const t of bTiers) {
     const bs = benefitsFor(p.benefits, t);
-    y = section(doc, ensure(doc, y + 2, 20 + bs.length * 5), `Benefícios — ${tierName(t)}`);
+    y = section(doc, ensure(doc, y + 2, 20 + bs.length * 5), `Benefícios — ${tierName(t)}${tiers.includes('mixed') && t === 'premium' ? ' (veículos no Premium)' : ''}`);
     doc.setFontSize(9); doc.setFont('helvetica', 'normal');
     for (const b of bs) {
       y = ensure(doc, y, 6);

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Share2, MessageCircle, Check, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper, ArrowRight } from 'lucide-react';
+import { Download, Share2, MessageCircle, Check, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper, ArrowRight, Minus, Plus } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { waLink } from '@/lib/config';
 import { Logo, BenefitIcon } from '@/components/brand';
@@ -10,44 +10,91 @@ import { VehicleStage, FleetComposition } from '@/components/vehicle/VehicleStag
 import { fmtBRL } from '@/shared/money';
 const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 import type { Proposal } from '@/lib/types';
-import type { PublicTier } from '@/shared/pricing';
+import { composeTier, normalizeSelection, type PublicTier, type Selection } from '@/shared/pricing';
+import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
 import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, VehicleRegistration, PreContractSummary, verifyKey } from './proposal/Steps';
 
 const TIMELINE = [
   { k: 'proposal', l: 'Proposta' }, { k: 'contract', l: 'Contrato' }, { k: 'payment', l: 'Pagamento' }, { k: 'installation', l: 'Instalação' }, { k: 'active', l: 'Ativo' },
 ];
 const stageIndex = (s: string) => ({ proposal: 0, custom: 0, expired: 0, lost: 0, partner_pending: 1, partner_rejected: 1, contract_data: 1, awaiting_template: 1, contract_accept: 1, payment: 2, payment_review: 2, installation: 3, active: 4 }[s] ?? 0);
-const tierLabel = { essencial: 'Essencial', premium: 'Premium' } as const;
+type Tiers = { essencial: PublicTier; premium: PublicTier; alternativeTerms: number[] };
+const allPremium = (tt: Tiers): Selection => Object.fromEntries(tt.premium.lines.map((l) => [l.key, l.appliedTier === 'premium' ? l.quantity : 0]));
 
-function PlanCard({ t, term, selected, highlight, canContract, onContract, benefits, busy }: { t: PublicTier; term: number; selected: boolean; highlight?: boolean; canContract: boolean; onContract: () => void; benefits: Proposal['benefits']; busy: boolean }) {
-  const disc = t.monthlySavings > 0;
+/** Linha de um item da proposta: plano individual (1 unidade) ou por grupo (várias unidades). */
+function PlanRow({ item, idx, tt, count, onChange, editable }: { item: Proposal['items'][number]; idx: number; tt: Tiers; count: number; onChange: (n: number) => void; editable: boolean }) {
+  const key = item.pricing?.key ?? `i${idx}`;
+  const e = tt.essencial.lines.find((l) => l.key === key); const pl = tt.premium.lines.find((l) => l.key === key && l.appliedTier === 'premium');
+  const name = [item.brand_name, item.model_name].filter(Boolean).join(' ') || item.category_name;
+  const qty = item.quantity;
   return (
-    <motion.div layout initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
-      className={cx('relative flex flex-col rounded-3xl border p-6', selected ? 'border-gold-500 bg-gold-500/[0.08]' : highlight ? 'border-gold-500/40 bg-gradient-to-b from-gold-500/[0.07] to-ink-900' : 'border-white/[0.08] bg-ink-900')}>
-      {selected && <Badge tone="gold" className="absolute -top-3 left-6 bg-ink-950">Plano escolhido</Badge>}
-      <p className="text-sm font-semibold uppercase tracking-[0.2em] text-gold-400">{tierLabel[t.tier]}</p>
-      {!t.available ? (
-        <p className="mt-4 text-sm text-ink-300">{t.reason === 'premium_unavailable' ? 'Assistência de guincho disponível para motos, carros e caminhonetes/SUV.' : 'Indisponível nas condições atuais.'}</p>
-      ) : (
+    <div className="rounded-2xl border border-white/[0.08] bg-ink-900 p-4">
+      <div className="flex items-center gap-3">
+        <div className="h-12 w-16 shrink-0"><VehicleImage src={item.image_url} kind={normalizeKind(item.kind)} alt={name} className="h-full w-full" showTag={false} /></div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold">{name}{qty > 1 && <span className="ml-1.5 text-gold-400">×{qty}</span>}</p>
+          <p className="truncate text-xs text-ink-400">{item.category_name}{e && ` · Essencial ${fmtBRL(e.unitMonthly)}`}{pl && ` · Premium ${fmtBRL(pl.unitMonthly)}`}/mês por veículo</p>
+        </div>
+      </div>
+      <div className="mt-3">
+        {!pl ? (
+          <p className="flex items-center gap-2 text-xs text-ink-300"><Badge tone="gray">Essencial</Badge> Guincho indisponível para esta categoria.</p>
+        ) : qty === 1 ? (
+          <Segmented className="w-full" value={count > 0 ? 'premium' : 'essencial'} onChange={(v) => editable && onChange(v === 'premium' ? 1 : 0)}
+            options={[{ value: 'essencial', label: 'Essencial' }, { value: 'premium', label: 'Premium + guincho' }]} />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented value={count === 0 ? 'essencial' : count === qty ? 'premium' : 'mix'} onChange={(v) => editable && v !== 'mix' && onChange(v === 'premium' ? qty : 0)}
+              options={[{ value: 'essencial', label: 'Todos Essencial' }, { value: 'premium', label: 'Todos Premium' }, ...(count > 0 && count < qty ? [{ value: 'mix', label: 'Dividido' }] : [])]} />
+            <div className="ml-auto flex items-center gap-2 text-sm" role="group" aria-label={`Veículos no Premium: ${name}`}>
+              <span className="text-ink-300">Premium</span>
+              <button type="button" disabled={!editable || count === 0} onClick={() => onChange(count - 1)} className="focus-ring flex size-9 items-center justify-center rounded-lg border border-white/10 disabled:opacity-40" aria-label="Menos um no Premium"><Minus className="size-4" /></button>
+              <input type="number" inputMode="numeric" min={0} max={qty} value={count} disabled={!editable} aria-label="Quantidade no Premium"
+                onChange={(ev) => onChange(Math.max(0, Math.min(qty, Math.trunc(Number(ev.target.value) || 0))))}
+                className="h-9 w-14 rounded-lg border border-white/10 bg-ink-850 text-center font-semibold" />
+              <button type="button" disabled={!editable || count === qty} onClick={() => onChange(count + 1)} className="focus-ring flex size-9 items-center justify-center rounded-lg border border-white/10 disabled:opacity-40" aria-label="Mais um no Premium"><Plus className="size-4" /></button>
+              <span className="text-ink-400">de {qty}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Summary({ t, term, benefits, canContract, onContract, busy, saving }: { t: ReturnType<typeof composeTier<PublicTier>>; term: number; benefits: Proposal['benefits']; canContract: boolean; onContract: () => void; busy: boolean; saving: string }) {
+  const disc = t.monthlySavings > 0;
+  const ess = benefits.filter((b) => b.scope === 'essencial'); const prem = benefits.filter((b) => b.scope === 'premium');
+  const units = t.lines.reduce((s, l) => s + l.quantity, 0);
+  return (
+    <motion.div layout className="relative flex flex-col rounded-3xl border border-gold-500/40 bg-gradient-to-b from-gold-500/[0.08] to-ink-900 p-6">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold uppercase tracking-[0.2em] text-gold-400">Seu plano</p>
+        <span className="text-xs text-ink-400" aria-live="polite">{saving === 'saving' ? 'Atualizando…' : saving === 'saved' ? 'Valores confirmados' : ''}</span>
+      </div>
+      {!t.available ? <p className="mt-4 text-sm text-ink-300">Combinação indisponível nas condições atuais. Escolha outro plano ou prazo, ou fale com a nossa equipe.</p> : (
         <>
-          <div className="mt-4">
+          <div className="mt-3">
             {disc && <p className="text-sm text-ink-400 line-through">{fmtBRL(t.convMonthly)}/mês</p>}
-            <p className="flex items-end gap-1"><span className="text-4xl font-bold tracking-tight">{fmtBRL(t.monthly)}</span><span className="pb-1 text-ink-300">/mês</span></p>
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.p key={t.monthly + ':' + term} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }} className="flex items-end gap-1">
+                <span className="text-4xl font-bold tracking-tight">{fmtBRL(t.monthly)}</span><span className="pb-1 text-ink-300">/mês</span>
+              </motion.p>
+            </AnimatePresence>
             {disc && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">Você economiza {fmtBRL(t.monthlySavings)}/mês</p>}
           </div>
           <dl className="mt-5 space-y-2 text-sm">
             <div className="flex justify-between"><dt className="text-ink-300">Adesão única</dt><dd className="font-semibold">{fmtBRL(t.adhesion)}</dd></div>
             <div className="flex justify-between"><dt className="text-ink-300">1ª mensalidade</dt><dd className="font-semibold text-emerald-300">Grátis</dd></div>
             <div className="flex justify-between"><dt className="text-ink-300">Prazo</dt><dd className="font-semibold">{term} meses</dd></div>
-            {t.lines.some((l: any) => l.discountNames?.length) && <div className="flex justify-between"><dt className="text-ink-300">Desconto aplicado</dt><dd className="font-semibold text-emerald-300">{[...new Set(t.lines.flatMap((l: any) => l.discountNames ?? []))].join(', ')}</dd></div>}
+            <div className="flex justify-between"><dt className="text-ink-300">Veículos</dt><dd className="font-semibold">{units - t.premiumUnits} Essencial{t.premiumUnits > 0 && ` · ${t.premiumUnits} Premium`}</dd></div>
+            {t.lines.some((l) => l.discountNames?.length) && <div className="flex justify-between gap-3"><dt className="text-ink-300">Desconto aplicado</dt><dd className="text-right font-semibold text-emerald-300">{[...new Set(t.lines.flatMap((l) => l.discountNames ?? []))].join(', ')}</dd></div>}
           </dl>
           <ul className="mt-5 space-y-2.5 text-sm">
-            {benefits.map((b) => (
-              <li key={b.title} className="flex gap-2.5"><BenefitIcon name={b.icon} className="mt-0.5 size-4 shrink-0 text-gold-400" /><span>{b.title}{b.conditional && b.condition_note && <span className="block text-xs text-ink-400">{b.condition_note}</span>}</span></li>
-            ))}
+            {ess.map((b) => <li key={b.title} className="flex gap-2.5"><BenefitIcon name={b.icon} className="mt-0.5 size-4 shrink-0 text-gold-400" /><span>{b.title}{b.conditional && b.condition_note && <span className="block text-xs text-ink-400">{b.condition_note}</span>}</span></li>)}
+            {t.premiumUnits > 0 && prem.map((b) => <li key={b.title} className="flex gap-2.5"><BenefitIcon name={b.icon} className="mt-0.5 size-4 shrink-0 text-gold-400" /><span>{b.title} <span className="text-gold-300">— {t.premiumUnits === units ? 'todos os veículos' : `${t.premiumUnits} veículo${t.premiumUnits > 1 ? 's' : ''} Premium`}</span>{b.conditional && b.condition_note && <span className="block text-xs text-ink-400">{b.condition_note}</span>}</span></li>)}
           </ul>
-          {t.lines.some((l) => l.premiumFallback) && <p className="mt-3 text-xs text-ink-400">Guincho não disponível para algumas categorias da frota; nelas aplica-se o Essencial.</p>}
-          {canContract && <Button className="mt-6 w-full" size="lg" variant={highlight ? 'gold' : 'outline'} loading={busy} onClick={onContract} icon={<ArrowRight className="size-4" />}>Contratar serviço</Button>}
+          {canContract && <Button className="mt-6 w-full" size="lg" loading={busy} onClick={onContract} icon={<ArrowRight className="size-4" />}>Contratar serviço</Button>}
         </>
       )}
     </motion.div>
@@ -60,7 +107,10 @@ export default function ProposalPage() {
   const toast = useToast();
   const [p, setP] = useState<Proposal | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [view, setView] = useState<'essencial' | 'premium'>('essencial');
+  const [focus, setFocus] = useState(0);
+  const [sel, setSel] = useState<Selection>({}); const [term, setTerm] = useState(12);
+  const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const reqId = useRef(0); const timer = useRef<number | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [pdfMenu, setPdfMenu] = useState(false);
   const [acceptConv, setAcceptConv] = useState(false);
@@ -69,8 +119,9 @@ export default function ProposalPage() {
   const load = useCallback(async () => {
     try {
       const r = await api<Proposal>(`proposal/${token}`, { headers: verify ? { 'x-verify': verify } : {} });
-      setP(r); setErr(null);
-      if (r.quote.selected_tier) setView(r.quote.selected_tier);
+      setP(r); setErr(null); setTerm(r.quote.term_months);
+      const t0 = r.pricing.tiers;
+      setSel(r.pricing.selection ?? (r.quote.selected_tier === 'premium' ? Object.fromEntries(t0.premium.lines.map((l) => [l.key, l.appliedTier === 'premium' ? l.quantity : 0])) : {}));
     } catch (e: any) { setErr(e instanceof ApiError ? e.message : 'Não foi possível carregar a proposta.'); }
   }, [token, verify]);
   useEffect(() => { load(); }, [load]);
@@ -81,6 +132,15 @@ export default function ProposalPage() {
     const it = items[0];
     return it ? { image_url: it.image_url, kind: it.kind, name: [it.brand_name, it.model_name].filter(Boolean).join(' ') || it.category_name } : null;
   }, [items]);
+
+  // Preços de cada prazo já vêm calculados pelo servidor: a troca de prazo/plano é instantânea na tela
+  // e o servidor confirma em segundo plano (validação definitiva antes de gravar ou contratar).
+  const tt: Tiers | null = useMemo(() => {
+    if (!p) return null;
+    const pr0 = p.pricing;
+    return pr0.byTerm?.[String(term)] ?? (term === p.quote.term_months ? { essencial: pr0.tiers.essencial, premium: pr0.tiers.premium, alternativeTerms: pr0.alternativeTerms } : null);
+  }, [p, term]);
+  const mixed = useMemo(() => (tt ? composeTier(tt.essencial, tt.premium, normalizeSelection(tt.essencial, tt.premium, sel), term) : null), [tt, sel, term]);
 
   if (err) return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 p-6 text-center">
@@ -96,8 +156,38 @@ export default function ProposalPage() {
   const totalVehicles = items.reduce((s, i) => s + i.quantity, 0);
   // Em demonstração o botão aparece, mas a contratação é bloqueada (aviso + servidor responde 403).
   const canContract = stage === 'proposal' && !q.has_custom_items;
-  const premiumAvail = pr.tiers.premium.available;
-  const benefitsFor = (t: 'essencial' | 'premium') => p.benefits.filter((b) => b.scope === t);
+  const premiumAvail = pr.tiers.premium.available || pr.tiers.premium.lines.some((l) => l.appliedTier === 'premium');
+  const editable = stage === 'proposal' && !q.is_special;
+  // Depois do pedido de contratação, mostra a escolha gravada (somente leitura).
+  const shown: Tiers = tt ?? { essencial: pr.tiers.essencial, premium: pr.tiers.premium, alternativeTerms: pr.alternativeTerms };
+  const shownSel: Selection = editable ? sel : (pr.selection ?? (q.selected_tier === 'premium' ? allPremium(shown) : {}));
+  const shownMixed = editable && mixed ? mixed : composeTier(shown.essencial, shown.premium, normalizeSelection(shown.essencial, shown.premium, shownSel), q.term_months);
+  const persist = (nTerm: number, nSel: Selection) => {
+    window.clearTimeout(timer.current); setSaving('saving'); const id = ++reqId.current;
+    timer.current = window.setTimeout(async () => {
+      try {
+        const r = await api<{ pricing: Proposal['pricing']; term: number }>(`proposal/${token}`, { body: { action: 'set_plan', term: nTerm, selection: nSel } });
+        if (id !== reqId.current) return;
+        setP((prev) => (prev ? { ...prev, pricing: r.pricing, quote: { ...prev.quote, term_months: r.term } } : prev)); setSaving('saved');
+      } catch (e: any) {
+        if (id !== reqId.current) return;
+        setSaving('error'); toast('error', e.message); setTerm(q.term_months); setSel(pr.selection ?? {});
+      }
+    }, pr.byTerm ? 450 : 0);
+  };
+  const changeSel = (key: string, n: number) => { const next = { ...sel, [key]: n }; setSel(next); persist(term, next); };
+  const applyAll = (prem: boolean) => { const next = prem ? allPremium(shown) : {}; setSel(next); persist(term, next); };
+  const changeTerm = (t: number) => { if (t === term) return; setTerm(t); persist(t, sel); };
+  const contract = async () => {
+    window.clearTimeout(timer.current); reqId.current++;
+    setBusy('request_contract');
+    try { await api(`proposal/${token}`, { body: { action: 'request_contract', verify, term, selection: sel } }); await load(); }
+    catch (e: any) { toast('error', e.message); await load(); } finally { setBusy(null); }
+  };
+  const allEss = composeTier(shown.essencial, shown.premium, {}, editable ? term : q.term_months);
+  const allPrem = composeTier(shown.essencial, shown.premium, allPremium(shown), editable ? term : q.term_months);
+  const keyOf = (i: number) => items[i]?.pricing?.key ?? `i${i}`;
+  const focusPremium = (shownSel[keyOf(focus)] ?? 0) > 0;
   const msg = `Olá! Tenho a proposta ${q.code} da Rastrek Oeste e gostaria de falar com a equipe.`;
   const link = `${location.origin}/p/${token}`;
 
@@ -106,9 +196,12 @@ export default function ProposalPage() {
     try { await api(`proposal/${token}`, { body: { action, verify, ...body } }); if (ok) toast('success', ok); await load(); }
     catch (e: any) { toast('error', e.message); } finally { setBusy(null); }
   };
-  const pdf = async (mode: 'compare' | 'essencial' | 'premium') => {
+  const pdf = async (mode: 'compare' | 'essencial' | 'premium' | 'mixed') => {
     setPdfMenu(false); setBusy('pdf');
-    try { const { proposalPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await proposalPdf(p, mode), `Proposta-${q.code}.pdf`); }
+    // O PDF reflete exatamente o que está na tela (prazo e planos escolhidos).
+    const curTerm = editable ? term : q.term_months;
+    const pp = { ...p, quote: { ...p.quote, term_months: curTerm }, pricing: { ...pr, tiers: { essencial: shown.essencial, premium: shown.premium, mixed: shownMixed } } } as Proposal;
+    try { const { proposalPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await proposalPdf(pp, mode), `Proposta-${q.code}.pdf`); }
     catch { toast('error', 'Não foi possível gerar o PDF.'); } finally { setBusy(null); }
   };
   const contractPdf = async () => {
@@ -159,14 +252,20 @@ export default function ProposalPage() {
 
         {/* Apresentação animada */}
         <Card className="mt-6 overflow-hidden p-4 sm:p-6">
-          {premiumAvail && (
-            <div className="mb-4 flex justify-center">
-              <Segmented value={view} onChange={setView} options={[{ value: 'essencial', label: 'Essencial' }, { value: 'premium', label: 'Premium + guincho' }]} />
-            </div>
-          )}
-          {mainVehicle && <VehicleStage key={view + mainVehicle.name} vehicle={mainVehicle} mode={view} />}
+          {mainVehicle && (() => {
+            const it = items[focus] ?? items[0];
+            const v = { image_url: it.image_url, kind: it.kind, name: [it.brand_name, it.model_name].filter(Boolean).join(' ') || it.category_name };
+            return <>
+              <VehicleStage key={`${focus}-${focusPremium}-${v.name}`} vehicle={v} mode={focusPremium ? 'premium' : 'essencial'} />
+              <p className="mt-2 text-center text-xs text-ink-300">{v.name}: {focusPremium ? 'Premium com assistência de guincho' : 'Essencial — rastreamento e bloqueio'}</p>
+            </>;
+          })()}
           {items.length > 1 || totalVehicles > 1 ? (
-            <div className="mt-5"><FleetComposition items={items.map((i) => ({ image_url: i.image_url, kind: i.kind, name: [i.brand_name, i.model_name].filter(Boolean).join(' ') || i.category_name, quantity: i.quantity, illustrative: (i as any).is_generic_image !== false }))} /></div>
+            <div className="mt-5"><FleetComposition active={focus} onPick={setFocus} items={items.map((i, idx) => {
+              const n = shownSel[keyOf(idx)] ?? 0;
+              return { image_url: i.image_url, kind: i.kind, name: [i.brand_name, i.model_name].filter(Boolean).join(' ') || i.category_name, quantity: i.quantity, illustrative: (i as any).is_generic_image !== false,
+                premium: n > 0, badge: n === 0 ? 'Essencial' : n === i.quantity ? 'Premium' : `${n} Premium` };
+            })} /></div>
           ) : null}
         </Card>
 
@@ -191,10 +290,10 @@ export default function ProposalPage() {
               <div className="mt-3"><Button size="sm" disabled={!acceptConv} loading={busy === 'accept_conventional'} onClick={() => act('accept_conventional', { accept: true }, 'Valores atualizados.')}>Continuar com valores convencionais</Button></div>
             </Notice>
           )}
-          {pr.alternativeTerms.length > 0 && stage === 'proposal' && (
+          {shown.alternativeTerms.length > 0 && editable && (
             <Notice tone="info" title="Condição disponível em outro prazo">
-              Alguns planos só estão disponíveis no prazo de {pr.alternativeTerms.join(' ou ')} meses.
-              <div className="mt-3 flex gap-2">{pr.alternativeTerms.map((t) => <Button key={t} size="sm" variant="outline" loading={busy === 'change_term'} onClick={() => act('change_term', { term: t }, `Proposta recalculada para ${t} meses.`)}>Ver {t} meses</Button>)}</div>
+              Alguns planos só estão disponíveis no prazo de {shown.alternativeTerms.join(' ou ')} meses.
+              <div className="mt-3 flex gap-2">{shown.alternativeTerms.map((t) => <Button key={t} size="sm" variant="outline" onClick={() => changeTerm(t)}>Ver {t} meses</Button>)}</div>
             </Notice>
           )}
         </div>
@@ -202,19 +301,39 @@ export default function ProposalPage() {
         {/* Planos */}
         {!q.has_custom_items && (
           <>
-            {stage === 'proposal' && p.company.allowed_terms.length > 1 && (
-              <div className="mt-8 flex items-center justify-between gap-4">
-                <h2 className="text-xl font-bold">Compare os planos</h2>
-                <Segmented value={q.term_months} onChange={(t) => t !== q.term_months && act('change_term', { term: t })} options={p.company.allowed_terms.map((t) => ({ value: t, label: `${t} meses` }))} />
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold">{editable ? 'Escolha o plano de cada veículo' : 'Planos escolhidos'}</h2>
+                {editable && <p className="mt-1 text-sm text-ink-300">Combine Essencial e Premium na mesma proposta. O guincho vale só para os veículos no Premium.</p>}
+                {q.is_special && stage === 'proposal' && <p className="mt-1 text-sm text-ink-300">Condição especial preparada pela nossa equipe. Para alterar prazo ou planos, fale conosco.</p>}
+              </div>
+              {editable && p.company.allowed_terms.length > 1 && (
+                <Segmented value={term} onChange={changeTerm} options={p.company.allowed_terms.map((t) => ({ value: t, label: `${t} meses` }))} />
+              )}
+            </div>
+            {editable && premiumAvail && totalVehicles > 1 && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2" role="group" aria-label="Aplicar o mesmo plano a todos os veículos">
+                {([['Todos no Essencial', allEss, false], ['Todos no Premium + guincho', allPrem, true]] as const).map(([label, t, prem]) => {
+                  const on = prem ? mixed?.premiumUnits === allPrem.premiumUnits : mixed?.premiumUnits === 0;
+                  return (
+                    <button key={label} type="button" onClick={() => applyAll(prem)} aria-pressed={on}
+                      className={cx('focus-ring flex items-center justify-between rounded-2xl border px-4 py-3 text-left transition', on ? 'border-gold-500 bg-gold-500/10' : 'border-white/10 bg-ink-900 hover:border-gold-500/40')}>
+                      <span className="text-sm font-semibold">{label}</span>
+                      <span className="text-sm text-ink-200">{t.available ? `${fmtBRL(t.monthly)}/mês` : 'Indisponível'}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            <div className={cx('mt-6 grid gap-5', premiumAvail || pr.tiers.premium.reason !== 'premium_unavailable' ? 'md:grid-cols-2' : 'mx-auto max-w-md')}>
-              <PlanCard t={pr.tiers.essencial} term={q.term_months} selected={q.selected_tier === 'essencial'} canContract={canContract} busy={busy === 'request_contract:essencial'}
-                onContract={() => act('request_contract', { tier: 'essencial' })} benefits={benefitsFor('essencial')} />
-              {(premiumAvail || pr.tiers.premium.reason !== 'premium_unavailable') && (
-                <PlanCard t={pr.tiers.premium} term={q.term_months} selected={q.selected_tier === 'premium'} highlight canContract={canContract} busy={busy === 'request_contract:premium'}
-                  onContract={() => act('request_contract', { tier: 'premium' })} benefits={benefitsFor('premium')} />
-              )}
+            <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+              <div className="min-w-0 space-y-3">
+                {items.map((it, idx) => (
+                  <PlanRow key={it.id} item={it} idx={idx} tt={shown} count={shownSel[keyOf(idx)] ?? 0} editable={editable} onChange={(n) => { changeSel(keyOf(idx), n); setFocus(idx); }} />
+                ))}
+              </div>
+              <div className={cx('lg:sticky lg:top-20 transition-opacity', editable && !tt && 'pointer-events-none opacity-50')} aria-busy={editable && !tt}>
+                <Summary t={shownMixed} term={editable ? term : q.term_months} benefits={p.benefits} canContract={canContract} onContract={contract} busy={busy === 'request_contract'} saving={saving} />
+              </div>
             </div>
             {DEMO && <div className="mt-5"><Notice tone="warn" title="Versão de demonstração">A contratação e os pagamentos online estão bloqueados. Fale com a equipe pelo WhatsApp para contratar.</Notice></div>}
             {p.benefits.some((b) => b.scope === 'campaign' || b.scope === 'general') && (
@@ -258,10 +377,9 @@ export default function ProposalPage() {
             <AnimatePresence>
               {pdfMenu && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="absolute bottom-14 left-0 w-60 overflow-hidden rounded-2xl border border-white/10 bg-ink-850 shadow-2xl">
+                  {shownMixed.available && <button onClick={() => pdf('mixed')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Meu plano (como na tela)</button>}
                   {premiumAvail && <button onClick={() => pdf('compare')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Comparativo Essencial × Premium</button>}
-                  {pr.tiers.essencial.available && <button onClick={() => pdf('essencial')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Somente Essencial</button>}
-                  {premiumAvail && <button onClick={() => pdf('premium')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Somente Premium</button>}
-                  {!pr.tiers.essencial.available && !premiumAvail && <button onClick={() => pdf('compare')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Resumo da proposta</button>}
+                  {!shownMixed.available && !premiumAvail && <button onClick={() => pdf('compare')} className="block w-full px-4 py-3 text-left text-sm hover:bg-white/5">Resumo da proposta</button>}
                 </motion.div>
               )}
             </AnimatePresence>

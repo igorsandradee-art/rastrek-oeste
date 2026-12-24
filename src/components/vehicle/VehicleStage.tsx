@@ -3,7 +3,7 @@ import { MapPin } from 'lucide-react';
 import { VehicleImage, normalizeKind, Silhouette } from './VehicleArt';
 import { cx } from '../ui';
 
-export interface StageVehicle { image_url: string | null; kind: string; name: string; quantity?: number; illustrative?: boolean }
+export interface StageVehicle { image_url: string | null; kind: string; name: string; quantity?: number; illustrative?: boolean; badge?: string; premium?: boolean }
 
 function Road({ moving }: { moving: boolean }) {
   return (
@@ -74,19 +74,24 @@ export function VehicleStage({ vehicle, mode, className }: { vehicle: StageVehic
 }
 
 /** Composição visual de frota: cada veículo com quantidade. */
-export function FleetComposition({ items }: { items: StageVehicle[] }) {
+export function FleetComposition({ items, active, onPick }: { items: StageVehicle[]; active?: number; onPick?: (i: number) => void }) {
   return (
+    <div>
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
       {items.map((v, i) => (
-        <motion.div key={i} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 * i }}
-          className="relative rounded-2xl border border-white/5 bg-ink-850 p-3">
-          <VehicleImage src={v.image_url} illustrative={v.illustrative} kind={normalizeKind(v.kind)} alt={v.name} className="h-20 w-full" />
+        <motion.button type="button" key={i} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.08 * i }} onClick={() => onPick?.(i)}
+          aria-pressed={active === i} disabled={!onPick}
+          className={cx('focus-ring relative rounded-2xl border bg-ink-850 p-3 text-left transition', active === i ? 'border-gold-500/70' : 'border-white/5', onPick && 'hover:border-gold-500/40')}>
+          {v.badge && <span className={cx('absolute left-2 top-2 z-10 rounded-full px-2 py-0.5 text-[10px] font-semibold', v.premium ? 'bg-gold-500 text-black' : 'bg-black/70 text-ink-200')}>{v.badge}</span>}
+          <VehicleImage src={v.image_url} illustrative={v.illustrative} showTag={false} kind={normalizeKind(v.kind)} alt={v.name} className="h-20 w-full" />
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="truncate text-xs text-ink-200">{v.name}</p>
             <span className="rounded-full bg-gold-500 px-2 py-0.5 text-xs font-bold text-black">×{v.quantity ?? 1}</span>
           </div>
-        </motion.div>
+        </motion.button>
       ))}
+    </div>
+    {items.some((v) => v.illustrative !== false) && <p className="mt-2 text-[11px] text-ink-400">Imagens ilustrativas da categoria{onPick ? ' · toque em um veículo para ver a animação do plano' : ''}.</p>}
     </div>
   );
 }

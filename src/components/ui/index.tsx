@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState, createContext, useContext, useCallback, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useId, useEffect, useState, createContext, useContext, useCallback, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, X, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
 
@@ -140,11 +140,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 export function Segmented<T extends string | number>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string }) {
+  const id = useId();
   return (
     <div className={cx('relative inline-flex rounded-xl border border-white/10 bg-ink-850 p-1', className)}>
       {options.map((o) => (
-        <button key={String(o.value)} type="button" onClick={() => onChange(o.value)} className={cx('focus-ring relative z-10 rounded-lg px-4 py-2 text-sm font-medium transition-colors', value === o.value ? 'text-black' : 'text-ink-200 hover:text-white')}>
-          {value === o.value && <motion.span layoutId={`seg-${options.map((x) => x.value).join('')}`} className="absolute inset-0 -z-10 rounded-lg bg-gold-500" transition={{ type: 'spring', stiffness: 500, damping: 35 }} />}
+        <button key={String(o.value)} type="button" aria-pressed={value === o.value} onClick={() => onChange(o.value)} className={cx('focus-ring relative z-10 rounded-lg px-4 py-2 text-sm font-medium transition-colors', value === o.value ? 'text-black' : 'text-ink-200 hover:text-white')}>
+          {value === o.value && <motion.span layoutId={`seg-${id}`} className="absolute inset-0 -z-10 rounded-lg bg-gold-500" transition={{ type: 'spring', stiffness: 500, damping: 35 }} />}
           {o.label}
         </button>
       ))}

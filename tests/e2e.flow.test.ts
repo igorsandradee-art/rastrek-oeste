@@ -272,12 +272,84 @@ d('jornada completa do cliente', () => {
     expect((await sb.pool.query(`select status, odometer_start from vehicles where id=$1`, [vids[0]])).rows[0]).toEqual({ status: 'active', odometer_start: 12000 });
     await expect(asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[1], JSON.stringify({ imei: '358000000000101' })])).rejects.toThrow(); // IMEI repetido
     await asUser(OWNER, `select public.staff_complete_installation($1, $2::jsonb, 'ok')`, [qid, JSON.stringify([{ id: vids[1], imei: '358000000000102' }])]);
-    const due = (await sb.pool.query(`select installment, to_char(due_date,'YYYY-MM-DD') d, amount_cents::int a, status from payments where quote_id=$1 and kind='monthly' order by installment`, [qid])).rows;
     const today = (await sb.pool.query(`select to_char(current_date,'YYYY-MM-DD') d`)).rows[0].d;
     const { billingSchedule } = await import('../src/shared/billing');
-    const exp = billingSchedule(today, 30, 12, 4990 * 2);
-    expect(due.map((x: any) => [x.installment, x.d, x.a])).toEqual(exp.map((x) => [x.installment, x.due_date, x.amount]));
-    expect(due[0].status).toBe('waived');
+    const exp = billingSchedule(today, 30, 12, 4990);
+    // Cobrança individual: cada veículo tem a própria 1ª mensalidade grátis e o próprio cronograma.
+    for (const vid of vids) {
+      const due = (await sb.pool.query(`select installment, to_char(due_date,'YYYY-MM-DD') d, amount_cents::int a, status from payments where vehicle_id=$1 and kind='monthly' order by installment`, [vid])).rows;
+      expect(due.map((x: any) => [x.installment, x.d, x.a])).toEqual(exp.map((x) => [x.installment, x.due_date, x.amount]));
+      expect(due[0].status).toBe('waived');
+    }
+    expect((await sb.pool.query(`select count(*)::int n from payments where quote_id=$1 and kind='monthly' and vehicle_id is null`, [qid])).rows[0].n).toBe(0);
+    expect((await sb.pool.query(`select sum(monthly_cents)::int s from vehicles where quote_id=$1`, [qid])).rows[0].s).toBe(4990 * 2);
+  });
+
+  it('planos individuais: moto Essencial, carro Premium, SUV Premium e caminhão Essencial; troca de prazo preserva; contrato e cobrança por veículo', async () => {
+    const id = (slug: string) => cfg.categories.find((c: any) => c.slug === slug).id;
+    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Bia Ficticia', whatsapp: '77933334444', city: 'Ibotirama', term: 24, consent: true,
+      items: [{ category_id: id('moto'), quantity: 1 }, { category_id: id('carro'), quantity: 1 }, { category_id: id('caminhonete-suv'), quantity: 1 }, { category_id: id('caminhao'), quantity: 1 }] } });
+    expect(r.status).toBe(200);
+    const tk = r.json.token; const V = '4444';
+    const g0 = (await call(`proposal/${tk}`)).json;
+    expect(Object.keys(g0.pricing.byTerm).sort()).toEqual(['12', '24']); // preços dos dois prazos para troca instantânea
+    expect(JSON.stringify(g0.pricing)).not.toMatch(/internal|marginBp|unitCostUpfront|unitResult/);
+    const sp = await call(`proposal/${tk}`, { body: { action: 'set_plan', term: 24, selection: { i0: 0, i1: 1, i2: 1, i3: 1, x: 5, i9: 3 } } });
+    expect(sp.status).toBe(200);
+    expect(sp.json.pricing.selection).toEqual({ i0: 0, i1: 1, i2: 1, i3: 0 });
+    const L = (t: any, k: string) => t.lines.find((l: any) => l.key === k);
+    const T = sp.json.pricing.tiers;
+    const expMonthly = L(T.essencial, 'i0').unitMonthly + L(T.premium, 'i1').unitMonthly + L(T.premium, 'i2').unitMonthly + L(T.essencial, 'i3').unitMonthly;
+    expect([T.mixed.monthly, T.mixed.premiumUnits, sp.json.plan]).toEqual([expMonthly, 2, 'mixed']);
+    // troca para 12 meses mantém a escolha por veículo e recalcula
+    const s12 = await call(`proposal/${tk}`, { body: { action: 'set_plan', term: 12 } });
+    expect([s12.json.term, s12.json.pricing.selection]).toEqual([12, { i0: 0, i1: 1, i2: 1, i3: 0 }]);
+    const T12 = s12.json.pricing.tiers;
+    expect(T12.mixed.monthly).toBe(L(T12.essencial, 'i0').unitMonthly + L(T12.premium, 'i1').unitMonthly + L(T12.premium, 'i2').unitMonthly + L(T12.essencial, 'i3').unitMonthly);
+    // contratação com a seleção e o prazo enviados: servidor recalcula e grava
+    const rc = await call(`proposal/${tk}`, { body: { action: 'request_contract', term: 24, selection: { i0: 0, i1: 1, i2: 1, i3: 0 } } });
+    expect(rc.status).toBe(200);
+    const q = (await sb.pool.query(`select id, selected_tier, term_months, monthly_total_cents::int m, adhesion_total_cents::int a, plan_selection from quotes where code=$1`, [r.json.code])).rows[0];
+    expect([q.selected_tier, q.term_months, q.m, q.plan_selection]).toEqual(['mixed', 24, expMonthly, { i0: 0, i1: 1, i2: 1, i3: 0 }]);
+    const fin = (await sb.pool.query(`select snapshot->'result'->'tiers'->'mixed'->'internal'->>'status' st from quote_financials where quote_id=$1`, [q.id])).rows[0].st;
+    expect(['healthy', 'approval']).toContain(fin);
+    // alterar depois de solicitar o contrato é recusado
+    expect((await call(`proposal/${tk}`, { body: { action: 'set_plan', term: 12 } })).status).toBe(409);
+    const person = { name: 'Bia Ficticia', birth_date: '1988-03-02', document: '52998224725', email: 'bia@exemplo.com', phone: '77933334444', address_zip: '47520000', address_street: 'Rua C', address_number: '3', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
+    const sd = await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 10, person } });
+    expect(sd.status).toBe(200);
+    const vs = (await sb.pool.query(`select v.tier, v.monthly_cents::int m, c.slug from vehicles v join vehicle_categories c on c.id=v.category_id where v.quote_id=$1 order by c.slug`, [q.id])).rows;
+    expect(vs.map((v: any) => `${v.slug}:${v.tier}`)).toEqual(['caminhao:essencial', 'caminhonete-suv:premium', 'carro:premium', 'moto:essencial']);
+    expect(vs.reduce((s: number, v: any) => s + v.m, 0)).toBe(expMonthly);
+    const ct = (await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract;
+    expect(ct.rendered_body).toContain('Plano: Premium'); expect(ct.rendered_body).toContain('Plano: Essencial');
+  });
+
+  it('cobrança individual: veículo ativado depois começa a pagar depois (instalação parcial sem prejuízo)', async () => {
+    const qid = (await sb.pool.query(`select id from quotes where contact_name='Bia Ficticia'`)).rows[0].id;
+    const tk2 = (await sb.pool.query(`select code from quotes where id=$1`, [qid])).rows[0].code;
+    void tk2;
+    // simula pagamento aprovado e contrato aceito diretamente no banco (fluxo já coberto nos testes anteriores)
+    await sb.pool.query(`update quotes set payment_status='approved', contract_status='accepted', installation_status='to_schedule' where id=$1`, [qid]);
+    await sb.pool.query(`insert into installations(tenant_id, quote_id, status) select tenant_id, id, 'scheduled' from quotes where id=$1 on conflict do nothing`, [qid]);
+    const vids = (await sb.pool.query(`select id from vehicles where quote_id=$1 order by monthly_cents, id`, [qid])).rows.map((x: any) => x.id);
+    for (const [i, v] of vids.entries()) await sb.pool.query(`update vehicles set plate=$2, status='pending_install' where id=$1`, [v, `RTK${i}B2${i}`]);
+    // 1º veículo instalado há 45 dias; o 2º hoje
+    await sb.pool.query(`update vehicles set installed_at = now() - interval '45 days' where id=$1`, [vids[0]]);
+    await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[0], JSON.stringify({ imei: '358000000000901' })]);
+    await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[1], JSON.stringify({ imei: '358000000000902' })]);
+    const first = async (v: string) => (await sb.pool.query(`select to_char(min(due_date) filter (where installment=2),'YYYY-MM-DD') d, count(*)::int n, max(amount_cents)::int a from payments where vehicle_id=$1`, [v])).rows[0];
+    const a = await first(vids[0]); const b = await first(vids[1]);
+    expect(a.n).toBe(24); expect(b.n).toBe(24);
+    expect(a.d < b.d).toBe(true); // quem ativou antes começa a pagar antes
+    const { firstChargeDate } = await import('../src/shared/billing');
+    const today = (await sb.pool.query(`select to_char(current_date,'YYYY-MM-DD') d`)).rows[0].d;
+    expect(b.d).toBe(firstChargeDate(today, 10));
+    // veículos não instalados não geram cobrança
+    expect((await sb.pool.query(`select count(*)::int n from payments where vehicle_id = any($1::uuid[])`, [vids.slice(2)])).rows[0].n).toBe(0);
+    // idempotente: reinstalar não duplica
+    await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[1], JSON.stringify({ imei: '358000000000902' })]);
+    expect((await first(vids[1])).n).toBe(24);
   });
 
   it('frota grande (≥ 10) exige aprovação comercial com estoque disponível antes do contrato', async () => {

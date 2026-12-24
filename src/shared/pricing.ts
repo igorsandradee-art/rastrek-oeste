@@ -321,6 +321,7 @@ export function toPublic(q: QuoteResult) {
       key: l.key, category_name: l.category_name, quantity: l.quantity, appliedTier: l.appliedTier, premiumFallback: l.premiumFallback,
       unitAdhesion: l.unitAdhesion, unitMonthly: l.unitMonthly, unitConvAdhesion: l.unitConvAdhesion, unitConvMonthly: l.unitConvMonthly,
       discountBp: l.discountBp, discountNames: l.discountNames, adhesion: l.adhesion, monthly: l.monthly, convAdhesion: l.convAdhesion, convMonthly: l.convMonthly,
+      ok: l.internal.ok,
     })),
   });
   return {
@@ -329,8 +330,81 @@ export function toPublic(q: QuoteResult) {
     tiers: { essencial: strip(q.tiers.essencial), premium: strip(q.tiers.premium) },
   };
 }
-export type PublicQuote = ReturnType<typeof toPublic>;
-export type PublicTier = PublicQuote['tiers']['essencial'];
+export type PublicQuote = ReturnType<typeof toPublic> & { byTerm?: Record<string, { essencial: PublicTier; premium: PublicTier; alternativeTerms: number[] }>; selection?: Selection;
+  tiers: ReturnType<typeof toPublic>['tiers'] & { mixed?: PublicTier } };
+export type PublicTier = ReturnType<typeof toPublic>['tiers']['essencial'];
+
+// ===================== Planos individuais por veículo =====================
+/** Plano escolhido: Essencial, Premium ou combinação por veículo ("mixed"). */
+export type PlanKey = Tier | 'mixed';
+/** Seleção por item da proposta: quantas unidades do item ficam no Premium (o restante fica no Essencial). */
+export type Selection = Record<string, number>;
+type AnyLine = { key: string; quantity: number; appliedTier: Tier; unitAdhesion: number; unitMonthly: number; unitConvAdhesion: number; unitConvMonthly: number;
+  adhesion: number; monthly: number; convAdhesion: number; convMonthly: number; ok?: boolean; internal?: LineInternal };
+type AnyTier = { tier: string; available: boolean; reason?: string; lines: AnyLine[]; internal?: TierResult['internal'] };
+
+/** Unidades que podem ir para o Premium em cada item (categoria com Premium habilitado). */
+export function premiumCapacity(prem: AnyTier): Record<string, number> {
+  return Object.fromEntries(prem.lines.map((l) => [l.key, l.appliedTier === 'premium' ? l.quantity : 0]));
+}
+/** Normaliza a seleção (limites por item; item ausente = Essencial). Sem seleção, usa o plano informado em todos. */
+export function normalizeSelection(ess: AnyTier, prem: AnyTier, sel?: Selection | null, fallback: Tier = 'essencial'): Selection {
+  const cap = premiumCapacity(prem); const out: Selection = {};
+  for (const l of ess.lines) {
+    const raw = sel && sel[l.key] != null ? Math.trunc(Number(sel[l.key])) : fallback === 'premium' ? cap[l.key] ?? 0 : 0;
+    out[l.key] = Math.max(0, Math.min(cap[l.key] ?? 0, Number.isFinite(raw) ? raw : 0));
+  }
+  return out;
+}
+export function selectionPlan(ess: AnyTier, prem: AnyTier, sel: Selection): Tier | 'mixed' {
+  const cap = premiumCapacity(prem);
+  const p = ess.lines.reduce((s, l) => s + (sel[l.key] ?? 0), 0);
+  const capTotal = ess.lines.reduce((s, l) => s + (cap[l.key] ?? 0), 0);
+  if (p === 0) return 'essencial';
+  return p === capTotal ? 'premium' : 'mixed';
+}
+const GLOBAL_REASON = (t: AnyTier) => (t.reason && !['below_margin', 'unavailable', 'premium_unavailable'].includes(t.reason) ? t.reason : undefined);
+const lineOk = (l: AnyLine) => (l.internal ? l.internal.ok : l.ok !== false);
+function scaleLine<L extends AnyLine>(l: L, q: number): L {
+  const out: any = { ...l, quantity: q, adhesion: l.unitAdhesion * q, monthly: l.unitMonthly * q, convAdhesion: l.unitConvAdhesion * q, convMonthly: l.unitConvMonthly * q };
+  if (l.internal) out.internal = { ...l.internal, result: l.internal.unitResult * q };
+  return out;
+}
+/**
+ * Combina os resultados Essencial e Premium conforme a seleção por veículo. Os preços unitários não mudam com a
+ * combinação (faixas de volume e descontos dependem da quantidade total), então o resultado é exato e pode ser
+ * reproduzido no navegador; o servidor sempre recalcula e valida antes de gravar ou contratar.
+ */
+export function composeTier<T extends AnyTier>(ess: T, prem: T, sel: Selection, term: number): T & { plan: Tier | 'mixed'; premiumUnits: number } {
+  const lines: AnyLine[] = [];
+  let premiumUnits = 0;
+  for (const e of ess.lines) {
+    const p = Math.max(0, Math.min(e.quantity, sel[e.key] ?? 0));
+    const pl = prem.lines.find((x) => x.key === e.key && x.appliedTier === 'premium');
+    const pu = pl ? p : 0; premiumUnits += pu;
+    if (e.quantity - pu > 0) lines.push(scaleLine(e, e.quantity - pu));
+    if (pu > 0 && pl) lines.push(scaleLine(pl, pu));
+  }
+  const sum = (f: (l: AnyLine) => number) => lines.reduce((s, l) => s + f(l), 0);
+  const adhesion = sum((l) => l.adhesion), monthly = sum((l) => l.monthly), convAdhesion = sum((l) => l.convAdhesion), convMonthly = sum((l) => l.convMonthly);
+  const contractTotal = adhesion + monthly * (term - 1), convContractTotal = convAdhesion + convMonthly * (term - 1);
+  const anyBad = lines.some((l) => !lineOk(l));
+  const reason = GLOBAL_REASON(ess) ?? (premiumUnits > 0 ? GLOBAL_REASON(prem) : undefined) ?? (!lines.length ? 'custom_only' : anyBad ? (ess.internal ? 'below_margin' : 'unavailable') : undefined);
+  const out: any = { ...ess, tier: 'mixed', available: !reason, reason, lines, adhesion, monthly, convAdhesion, convMonthly,
+    monthlySavings: convMonthly - monthly, contractSavings: convContractTotal - contractTotal, contractTotal, convContractTotal,
+    plan: selectionPlan(ess, prem, sel), premiumUnits };
+  if (ess.internal) {
+    const result = sum((l) => l.internal!.result);
+    const investment = sum((l) => l.internal!.unitCostUpfront * l.quantity);
+    const capital = sum((l) => l.internal!.unitCapital * l.quantity);
+    const status: MarginStatus = !lines.length || lines.some((l) => l.internal!.status === 'blocked') ? 'blocked' : lines.some((l) => l.internal!.status === 'approval') ? 'approval' : 'healthy';
+    const pbs = lines.map((l) => l.internal!.paybackMonths);
+    out.internal = { result, investment, capital, marginBp: contractTotal > 0 ? Math.round((result / contractTotal) * 10000) : 0,
+      ok: lines.length > 0 && lines.every((l) => l.internal!.ok), status, approvalRequired: status === 'approval',
+      paybackMonths: pbs.some((p) => p == null) ? null : Math.max(0, ...(pbs as number[])), mrr: monthly };
+  }
+  return out;
+}
 
 export function channelFor(partner: 'none' | 'xgs' | 'marte' | 'combo'): Channel {
   return partner === 'none' ? 'conventional' : partner;
