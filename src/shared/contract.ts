@@ -45,7 +45,22 @@ export const LEGACY_FIELDS: { key: string; label: string }[] = [
   { key: 'bens', label: 'Lista de veículos e planos' },
   { key: 'prazoMeses', label: 'Prazo contratado (meses)' },
   { key: 'plano', label: 'Plano (Essencial/Premium)' },
+  { key: 'numeroContrato', label: 'Número do contrato' },
+  { key: 'prazoContrato', label: 'Prazo inicial (meses)' },
+  { key: 'valorTotalDesconto', label: 'Economia total sobre a tabela convencional' },
+  { key: 'primeiroVencimento', label: 'Primeiro vencimento (regra por veículo)' },
+  { key: 'valorTotalContrato', label: 'Valor total do período contratado' },
+  { key: 'condicoesGuincho', label: 'Assistência guincho (veículos Premium)' },
+  { key: 'assinaturaEletronica', label: 'Registro do aceite eletrônico' },
+  { key: 'versaoContrato', label: 'Versão do modelo contratual' },
+  { key: 'codigoValidacao', label: 'Código de validação' },
 ];
+/** Marcações que impedem aprovar o modelo (mesma regra do banco: template_has_pending). */
+export const PENDING_RE = /(\[PENDENTE|PENDENTE DE REVIS|MINUTA NÃO APROVADA|NÃO UTILIZAR PARA CONTRATA)/i;
+export const pendingMarks = (body: string) => body.split('\n').map((l, i) => ({ line: i + 1, text: l.trim() })).filter((l) => PENDING_RE.test(l.text));
+/** Campos sem os quais o contrato não é gerado (nunca se inventa dado ausente). */
+export const REQUIRED_FIELDS = ['nome', 'documento', 'endereco', 'bens', 'valorAdesao', 'valorTotalMensalidade', 'prazoContrato', 'prazoMeses', 'dataVencimento',
+  'codigoValidacao', 'numeroContrato', 'contratante.nome', 'contratante.documento', 'contratante.endereco', 'veiculos.lista', 'plano.prazo'];
 const LEGACY_KEYS = new Set(LEGACY_FIELDS.map((f) => f.key));
 
 export type ContractVars = Record<string, string>;
@@ -70,3 +85,9 @@ export async function sha256Hex(text: string | ArrayBuffer | Uint8Array): Promis
   const buf = await crypto.subtle.digest('SHA-256', data as BufferSource);
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** JSON canônico (chaves ordenadas), base do hash das evidências: reprodutível mesmo após o banco reordenar o jsonb. */
+export const canonicalJson = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]`
+    : v && typeof v === 'object' ? `{${Object.keys(v as object).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson((v as any)[k])}`).join(',')}}`
+      : JSON.stringify(v ?? null);

@@ -2,7 +2,7 @@ import { db, HttpError, must, newToken, sha256, randomCode, loadPricingConfig, s
 import { priceQuote, toPublic, channelFor, composeTier, normalizeSelection, selectionPlan, type Tier, type PlanKey, type Selection, type PublicQuote, type ManualOverride, type QuoteResult, type QuoteItemInput, type Channel } from '../../../src/shared/pricing';
 import { normalizePhone, isCPF, isCNPJ, onlyDigits, isEmail, isPlate, normalizePlate, fmtDoc, fmtPhone } from '../../../src/shared/validators';
 import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
-import { renderContract } from '../../../src/shared/contract';
+import { renderContract, REQUIRED_FIELDS, canonicalJson } from '../../../src/shared/contract';
 import { fmtBRL } from '../../../src/shared/money';
 
 type Tenant = { id: string; slug: string; name: string; code_prefix: string };
@@ -235,7 +235,9 @@ function parseSelection(raw: any): Selection {
 }
 
 /** Metadados do sistema anterior ({nome}, {bens}…), para reaproveitar o contrato oficial sem reescrevê-lo. */
-function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: string) {
+export interface ContractMeta { code: string; version: number; name: string }
+export const newValidationCode = () => `${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: string, meta?: ContractMeta) {
   const pj = customer?.person_type === 'pj';
   const phone = fmtPhone(customer?.phone);
   const lineMonthly = new Map<string, number>((tr.lines ?? []).map((l: any) => [`${l.category_name}|${l.appliedTier}`, l.unitMonthly]));
@@ -243,7 +245,12 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
   const bens = vehicles.length ? [`Total de Rastreadores Instalados: ${vehicles.length} unidade(s).`, '',
     ...vehicles.map((v) => `Placa: ${v.plate ?? 'a cadastrar'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(v.tier ?? q.selected_tier)}${vMonthly(v) != null ? ` (R$ ${num(vMonthly(v)!)}/mês)` : ''}`)].join('\n') : '';
   const dd = Number(q.contract_data?.due_day);
-  const due = dd >= 1 && dd <= 28 ? `Todo dia ${dd}` : '';
+  const due = dd >= 1 && dd <= 31 ? `Todo dia ${dd}${dd > 28 ? ' (nos meses sem esse dia, no último dia do mês)' : ''}` : '';
+  const prem = vehicles.filter((v) => (v.tier ?? q.selected_tier) === 'premium');
+  const premLabel = (v: any) => v.plate ?? ([v.brand_name, v.model_name].filter(Boolean).join(' ') || v.category_name || 'veículo');
+  const guincho = !vehicles.length ? '' : prem.length
+    ? `Guincho até 100 km (plano Premium) para ${prem.length} veículo(s): ${prem.map(premLabel).join(', ')}. Demais veículos: plano Essencial, sem guincho. Condições conforme o regulamento da assistência.`
+    : 'Não contratada (todos os veículos no plano Essencial).';
   return {
     nome: customer?.name ?? '', nomeUpper: (customer?.name ?? '').toUpperCase(),
     pessoa: customer ? (pj ? 'Jurídica' : 'Física') : '', tipoPessoa: customer ? (pj ? 'CNPJ' : 'CPF') : '',
@@ -251,12 +258,17 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
     cidade: customer?.address_city ?? '', uf: customer?.address_state ?? '',
     telefone: phone, celular: phone, email: customer?.email ?? '',
     valorAdesao: num(tr.adhesion), valorMensalidade: num(tr.monthly), valorTotalMensalidade: num(tr.monthly),
-    dataVencimento: due, bens, prazoMeses: String(q.term_months), plano: PLAN(q.selected_tier),
+    dataVencimento: due, bens, prazoMeses: String(q.term_months), prazoContrato: String(q.term_months), plano: PLAN(q.selected_tier),
+    numeroContrato: q.code, valorTotalContrato: num(tr.contractTotal), valorTotalDesconto: num(Math.max(0, tr.contractSavings ?? 0)),
+    primeiroVencimento: due ? `individual por veículo: a 1ª mensalidade é gratuita e o primeiro vencimento cobrado ocorre no dia escolhido após o primeiro mês de serviço contado da ativação de cada veículo` : '',
+    condicoesGuincho: guincho,
+    assinaturaEletronica: 'Aceite eletrônico pelo link individual da proposta, com identificação do CONTRATANTE (nome e CPF/CNPJ conferidos com o cadastro e código enviado ao WhatsApp cadastrado), declaração expressa de concordância, data e horário do servidor, endereço IP protegido por hash, dispositivo e impressão digital SHA-256 deste documento. O certificado de aceite acompanha a cópia do contrato.',
+    versaoContrato: meta ? `v${meta.version} — ${meta.name}` : '', codigoValidacao: meta?.code ?? '',
     dataExtenso: new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Bahia' }),
   };
 }
 
-function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
+export function contractVars(q: any, bundle: any, customer: any, vehicles: any[], meta?: ContractMeta) {
   const t = q.selected_tier as PlanKey;
   const tr = q.pricing.tiers[t] ?? q.pricing.tiers.mixed;
   const hasPremium = t === 'premium' || (t === 'mixed' && (tr.lines ?? []).some((l: any) => l.appliedTier === 'premium'));
@@ -276,7 +288,7 @@ function contractVars(q: any, bundle: any, customer: any, vehicles: any[]) {
     'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ') || v.category_name || 'Veículo'} ${v.year ?? ''} — Placa ${v.plate ?? 'a cadastrar'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''} — Plano ${PLAN(v.tier ?? t)}${v.monthly_cents != null ? ` (${fmtBRL(v.monthly_cents)}/mês)` : ''}`).join('\n'),
     'veiculos.quantidade': String(vehicles.length), beneficios: benefits, 'proposta.codigo': q.code,
     data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' }),
-    ...legacyVars(q, tr, customer, vehicles, addr),
+    ...legacyVars(q, tr, customer, vehicles, addr, meta),
   };
 }
 
@@ -287,11 +299,19 @@ async function tryPrepareContract(q: any) {
   const bundle = await tenantBundle(q.tenant_id);
   const customer = q.customer_id ? (await sb.from('customers').select('*').eq('id', q.customer_id).single()).data : null;
   const vehicles = must(await sb.from('vehicles').select('*').eq('quote_id', q.id).order('created_at')) as any[];
-  const { text } = renderContract(tpl.data.body, contractVars(q, bundle, customer, vehicles));
-  const row = { tenant_id: q.tenant_id, quote_id: q.id, customer_id: q.customer_id, template_id: tpl.data.id, template_version: tpl.data.version,
-    rendered_body: text, body_sha256: sha256(text), status: 'awaiting_acceptance' };
-  const existing = await sb.from('contracts').select('id,status').eq('quote_id', q.id).maybeSingle();
+  const existing = await sb.from('contracts').select('id,status,validation_code').eq('quote_id', q.id).maybeSingle();
   if (existing.data?.status === 'accepted') return true;
+  const code = existing.data?.validation_code ?? newValidationCode();
+  const { text, missing } = renderContract(tpl.data.body, contractVars(q, bundle, customer, vehicles, { code, version: tpl.data.version, name: tpl.data.name }));
+  const gaps = missing.filter((k) => REQUIRED_FIELDS.includes(k));
+  if (gaps.length) { // nunca gera contrato com dado essencial ausente
+    const msg = `${q.code}: ${gaps.join(', ')}`;
+    const seen = await sb.from('notifications').select('id').eq('tenant_id', q.tenant_id).eq('body', msg).limit(1);
+    if (!seen.data?.length) await notify(q.tenant_id, 'contract_template', 'Contrato não gerado: dados ausentes', msg, `/admin/orcamentos/${q.id}`);
+    return false;
+  }
+  const row = { tenant_id: q.tenant_id, quote_id: q.id, customer_id: q.customer_id, template_id: tpl.data.id, template_version: tpl.data.version,
+    rendered_body: text, body_sha256: sha256(text), status: 'awaiting_acceptance', validation_code: code };
   if (existing.data) must(await sb.from('contracts').update(row).eq('id', existing.data.id));
   else must(await sb.from('contracts').insert(row));
   must(await sb.from('quotes').update({ contract_status: 'awaiting_acceptance' }).eq('id', q.id));
@@ -318,7 +338,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
   let sensitive: any = null;
   if (verified) {
     const [contract, payments, installation, vehicles] = await Promise.all([
-      sb.from('contracts').select('rendered_body,body_sha256,status,accepted_at,template_version').eq('quote_id', q.id).maybeSingle(),
+      sb.from('contracts').select('rendered_body,body_sha256,status,accepted_at,template_version,validation_code,evidence_sha256,accepted_name,accepted_document').eq('quote_id', q.id).maybeSingle(),
       sb.from('payments').select('id,kind,installment,amount_cents,due_date,status,txid,rejection_reason').eq('quote_id', q.id).order('installment'),
       sb.from('installations').select('status,scheduled_date,scheduled_time,address').eq('quote_id', q.id).maybeSingle(),
       sb.from('vehicles').select('id,quote_item_id,category_name,brand_name,model_name,year,plate,plate_missing_reason,color,chassis,renavam,engine,nickname,status,doc_paths').eq('quote_id', q.id).order('created_at'),
@@ -624,10 +644,14 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       const acceptedName = str(body.name, 160);
       if (acceptedName.length < 3) throw new HttpError(422, 'Informe seu nome completo');
       const at = new Date().toISOString();
+      if (sha256(c.rendered_body) !== c.body_sha256) throw new HttpError(409, 'Integridade do contrato não confirmada. Contate o atendimento.');
+      const evidence = { method: 'aceite_eletronico_link_individual', at, server_time: at, body_sha256: c.body_sha256, body_sha256_rechecked: true,
+        template_id: c.template_id, template_version: c.template_version, validation_code: c.validation_code, quote_code: q.code,
+        signer: { name: acceptedName, document: doc, document_matches: doc === customer.document ? 'contratante' : 'responsavel_legal' },
+        identity_checks: ['link_individual_com_token', 'codigo_whatsapp_cadastrado', 'documento_confere_com_cadastro', 'nome_informado'],
+        express_consent: 'Declaro que li e concordo com o contrato e o Termo de Adesão', ip_hash: meta.ip_hash, user_agent: meta.user_agent.slice(0, 300) };
       must(await sb.from('contracts').update({ status: 'accepted', accepted_at: at, accepted_ip_hash: meta.ip_hash, accepted_user_agent: meta.user_agent.slice(0, 300),
-        accepted_name: acceptedName, accepted_document: doc,
-        evidence: { method: 'aceite_eletronico_link_individual', at, body_sha256: c.body_sha256, template_id: c.template_id, template_version: c.template_version,
-          identity_check: 'ultimos_4_digitos_whatsapp', ip_hash: meta.ip_hash, user_agent: meta.user_agent.slice(0, 300), quote_code: q.code } }).eq('id', c.id));
+        accepted_name: acceptedName, accepted_document: doc, evidence, evidence_sha256: sha256(canonicalJson(evidence)) }).eq('id', c.id));
       const txid = `${q.code}ADS`.replace(/[^A-Za-z0-9]/g, '').slice(0, 25);
       const pay = await sb.from('payments').insert({ tenant_id: tenantId, quote_id: q.id, contract_id: c.id, customer_id: q.customer_id, kind: 'adhesion', installment: 0,
         amount_cents: q.adhesion_total_cents, txid }).select('id').single();
@@ -731,4 +755,44 @@ export async function regenerateLink(quoteId: string) {
   const s = (await sb.from('tenant_settings').select('link_expiry_days').eq('tenant_id', q.tenant_id).single()).data as any;
   must(await sb.from('quotes').update({ token_hash: sha256(token), link_expires_at: new Date(Date.now() + s.link_expiry_days * DAY).toISOString() }).eq('id', quoteId));
   return token;
+}
+
+/** Consulta pública do código de validação: confirma autenticidade sem expor dados pessoais. */
+export async function validateContractCode(tenantId: string, raw: string) {
+  const code = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20);
+  if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) throw new HttpError(422, 'Código inválido');
+  const c = (await db().from('contracts').select('status,template_version,created_at,accepted_at,body_sha256,evidence_sha256,accepted_name,quote_id').eq('tenant_id', tenantId).eq('validation_code', code).maybeSingle()).data as any;
+  if (!c) return { found: false };
+  const qc = (await db().from('quotes').select('code').eq('id', c.quote_id).maybeSingle()).data as any;
+  const initials = (c.accepted_name ?? '').split(/\s+/).filter(Boolean).map((w: string) => w[0].toUpperCase() + '.').join(' ');
+  return { found: true, code, status: c.status, template_version: c.template_version, issued_at: c.created_at, accepted_at: c.accepted_at,
+    body_sha256: c.body_sha256, evidence_sha256: c.evidence_sha256, signer_initials: initials || null, proposal: qc?.code ?? null };
+}
+
+/** Prévia de demonstração do modelo: preços reais da tabela, contratante e veículos fictícios identificados como tal. */
+export async function adminContractPreview(tenantId: string, body: any) {
+  const sb = db();
+  const tpl = (await sb.from('contract_templates').select('id,name,version,body,status').eq('id', str(body.template_id, 40)).eq('tenant_id', tenantId).maybeSingle()).data as any;
+  if (!tpl) throw new HttpError(404, 'Modelo não encontrado');
+  const pj = body.person === 'pj'; const term = Number(body.term) === 24 ? 24 : 12; const fleet = body.scenario === 'frota300';
+  const [cfg, bundle] = await Promise.all([loadPricingConfig(tenantId), tenantBundle(tenantId)]);
+  const cat = (slug: string) => cfg.categories.find((c: any) => c.slug === slug && c.active);
+  const plan: [string, number, number][] = fleet ? [['carro', 200, 80], ['caminhonete-suv', 60, 60], ['moto', 40, 0]] : [['moto', 1, 0], ['carro', 1, 1], ['caminhonete-suv', 1, 1], ['caminhao', 1, 0]];
+  const used = plan.filter(([s]) => cat(s));
+  const items: QuoteItemInput[] = used.map(([s, n], i) => ({ key: `i${i}`, category_id: cat(s)!.id, quantity: n }));
+  const selection: Selection = Object.fromEntries(used.map(([, , p], i) => [`i${i}`, p]));
+  const { pr, sel, plan: tier } = pricingBundle(cfg, items, 'conventional' as Channel, term, selection);
+  const mixed = composeTier(pr.tiers.essencial, pr.tiers.premium, sel, term) as any;
+  (pr.tiers as any).mixed = mixed;
+  const q = { code: 'DEMONSTRACAO', term_months: term, selected_tier: tier, pricing: pr, contract_data: { due_day: 10 } };
+  const customer = pj
+    ? { person_type: 'pj', name: 'EMPRESA DEMONSTRAÇÃO LTDA (DADOS FICTÍCIOS)', trade_name: 'Demonstração', document: '00000000000000', responsible_name: 'Responsável Fictício', responsible_document: '00000000000',
+        phone: '00000000000', email: 'demonstracao@exemplo.invalid', address_street: 'Rua Fictícia', address_number: '0', address_district: 'Centro', address_city: 'Cidade Exemplo', address_state: 'BA', address_zip: '00000000' }
+    : { person_type: 'pf', name: 'CLIENTE DEMONSTRAÇÃO (DADOS FICTÍCIOS)', document: '00000000000', phone: '00000000000', email: 'demonstracao@exemplo.invalid',
+        address_street: 'Rua Fictícia', address_number: '0', address_district: 'Centro', address_city: 'Cidade Exemplo', address_state: 'BA', address_zip: '00000000' };
+  const vehicles: any[] = [];
+  mixed.lines.forEach((l: any) => { for (let u = 0; u < l.quantity; u++) vehicles.push({ plate: `DEM${String(vehicles.length + 1).padStart(4, '0')}`, brand_name: 'Veículo fictício', model_name: l.category_name, category_name: l.category_name, tier: l.appliedTier, monthly_cents: l.unitMonthly }); });
+  const { text, missing } = renderContract(tpl.body, contractVars(q, bundle, customer, vehicles, { code: 'DEMO-SEM-VALOR', version: tpl.version, name: tpl.name }));
+  return { text, missing, required_missing: missing.filter((k) => REQUIRED_FIELDS.includes(k)), template: { name: tpl.name, version: tpl.version, status: tpl.status },
+    totals: { vehicles: vehicles.length, premium: vehicles.filter((v) => v.tier === 'premium').length, adhesion: mixed.adhesion, monthly: mixed.monthly, contractTotal: mixed.contractTotal, available: mixed.available, reason: mixed.reason ?? null } };
 }

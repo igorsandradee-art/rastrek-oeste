@@ -5,6 +5,9 @@ import { pgSupabase } from './helpers/pgSupabase';
 import { __setDb } from '../netlify/functions/_lib/core';
 import handler from '../netlify/functions/api';
 import { deliverOutbox } from '../netlify/functions/_lib/email';
+import { adminContractPreview } from '../netlify/functions/_lib/quotes';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/shared/contract';
 
 const URL_DB = process.env.E2E_DATABASE_URL;
 // A jornada completa exige contratação liberada; o bloqueio padrão (demonstração) é testado à parte.
@@ -167,10 +170,10 @@ d('jornada completa do cliente', () => {
   it('contratação liberada após aprovação do modelo; aceite com hash', async () => {
     // Modelo oficial: aprovação bloqueada enquanto houver marcações de revisão
     const t = await sb.pool.query(`select id from contract_templates where name like 'Contrato oficial Rastrek%'`);
-    await expect(asUser(OWNER, `select public.staff_approve_template($1)`, [t.rows[0].id])).rejects.toThrow();
+    await expect(asUser(OWNER, `select public.staff_approve_template($1, 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)`, [t.rows[0].id])).rejects.toThrow();
     // Simula a revisão concluída pelo proprietário (remove as marcações) e aprova
     await sb.pool.query(`update contract_templates set body = regexp_replace(body, '\\n\\[PENDENTE – REVISÃO:[^\\]]*\\]', '', 'g') where id = $1`, [t.rows[0].id]);
-    await asUser(OWNER, `select public.staff_approve_template($1)`, [t.rows[0].id]);
+    await asUser(OWNER, `select public.staff_approve_template($1, 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)`, [t.rows[0].id]);
     const p = await call(`proposal/${token}`, { headers: { 'x-verify': '1234' } });
     expect(p.json.quote.stage).toBe('contract_accept');
     const c = p.json.sensitive.contract;
@@ -323,6 +326,90 @@ d('jornada completa do cliente', () => {
     expect(vs.reduce((s: number, v: any) => s + v.m, 0)).toBe(expMonthly);
     const ct = (await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract;
     expect(ct.rendered_body).toContain('Plano: Premium'); expect(ct.rendered_body).toContain('Plano: Essencial');
+  });
+
+  it('minuta v3: rascunho preservando versões, aprovação bloqueada e prévia PF/PJ, 12/24, planos mistos e frota de 300', async () => {
+    const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
+    const tv = (await sb.pool.query(`select version, status, body from contract_templates where tenant_id=$1 order by version`, [tid])).rows;
+    expect(tv.map((t: any) => t.version)).toEqual(expect.arrayContaining([1, 2, 3]));
+    const v3 = (await sb.pool.query(`select id, status from contract_templates where tenant_id=$1 and version=3`, [tid])).rows[0];
+    expect(v3.status).toBe('draft');
+    await expect(asUser(OWNER, `select public.staff_approve_template($1, 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)`, [v3.id])).rejects.toThrow(/pendentes/);
+    for (const person of ['pf', 'pj']) for (const term of [12, 24]) {
+      const r = await adminContractPreview(tid, { template_id: v3.id, person, term, scenario: 'misto' });
+      expect(r.required_missing).toEqual([]);
+      expect(r.missing).toEqual([]);
+      expect(r.text).not.toMatch(/\{[a-zA-Z]+\}/);
+      expect(r.text).toContain(person === 'pf' ? 'Pessoa: Física' : 'Pessoa: Jurídica');
+      expect(r.text).toContain(person === 'pf' ? 'CPF: 000.000.000-00' : 'CNPJ: 00.000.000/0000-00');
+      expect(r.text).toContain(`O prazo inicial será de ${term} meses`);
+      expect(r.text).toMatch(/Guincho até 100 km \(plano Premium\) para 2 veículo\(s\)/);
+      expect(r.text).toContain('Plano: Premium'); expect(r.text).toContain('Plano: Essencial');
+      const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+      expect(r.text).toContain(`Valor total mensal: R$ ${brl(r.totals.monthly)}`);
+      expect(r.text).toContain(`Valor total da adesão: R$ ${brl(r.totals.adhesion)}`);
+      expect(r.text).toContain(`Valor total do período contratado: R$ ${brl(r.totals.contractTotal)}`);
+      expect(r.totals.contractTotal).toBe(r.totals.adhesion + r.totals.monthly * (term - 1));
+      expect(r.text).toContain('Código de validação: DEMO-SEM-VALOR');
+      expect(r.text).toContain('MINUTA NÃO APROVADA');
+    }
+    const t0 = Date.now();
+    const f = await adminContractPreview(tid, { template_id: v3.id, person: 'pj', term: 24, scenario: 'frota300' });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect([f.totals.vehicles, f.totals.premium]).toEqual([300, 140]);
+    expect(f.text).toContain('Total de Rastreadores Instalados: 300 unidade(s).');
+    expect((f.text.match(/^Placa: DEM/gm) ?? []).length).toBe(300);
+    expect(f.required_missing).toEqual([]);
+  });
+
+  it('contrato v3 revisado: geração com metadados, aceite com evidências, validação pública e imutabilidade', async () => {
+    const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
+    // Simula a conclusão da revisão jurídica: nova versão sem as marcações, aprovada pelo proprietário com registro da revisão
+    const body = (await sb.pool.query(`select body from contract_templates where tenant_id=$1 and version=3`, [tid])).rows[0].body
+      .split('\n').filter((l: string) => !/PENDENTE DE REVIS|MINUTA NÃO APROVADA/.test(l)).join('\n');
+    const ins = await asUser(OWNER, `insert into contract_templates(tenant_id, name, version, body, status) values ($1, 'Contrato v3 revisado (teste)', 4, $2, 'approved') returning id, status`, [tid, body]);
+    expect(ins.rows[0].status).toBe('draft');
+    await expect(asUser(OWNER, `update contract_templates set status='approved' where id=$1`, [ins.rows[0].id])).rejects.toThrow();
+    await asUser(OWNER, `select public.staff_approve_template($1, 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)`, [ins.rows[0].id]);
+    // PJ, 24 meses, plano misto (moto Essencial + carro Premium)
+    const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
+    const r = await call('quotes', { body: { customer_type: 'pj', contact_name: 'Carla Ficticia', company_name: 'Transportes Ficticios', whatsapp: '77955556666', city: 'Ibotirama', term: 24, consent: true,
+      items: [{ category_id: await cat('moto'), quantity: 1 }, { category_id: await cat('carro'), quantity: 2 }] } });
+    const tk = r.json.token; const V = '6666';
+    expect((await call(`proposal/${tk}`, { body: { action: 'request_contract', term: 24, selection: { i0: 0, i1: 1 } } })).status).toBe(200);
+    const person = { name: 'Transportes Ficticios LTDA', trade_name: 'Transportes Ficticios', document: '11222333000181', responsible_name: 'Carla Ficticia', responsible_document: '52998224725',
+      email: 'carla@exemplo.com', phone: '77955556666', address_zip: '47520000', address_street: 'Rua D', address_number: '4', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pj', due_day: 30, person } })).status).toBe(200);
+    const c = (await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract;
+    expect(c.rendered_body).toContain(`Contrato nº ${r.json.code}`);
+    expect(c.rendered_body).toContain('CNPJ: 11.222.333/0001-81');
+    expect(c.rendered_body).toContain('O prazo inicial será de 24 meses');
+    expect(c.rendered_body).toContain('Dia de vencimento: Todo dia 30 (nos meses sem esse dia, no último dia do mês)');
+    expect(c.rendered_body).toMatch(/Guincho até 100 km \(plano Premium\) para 1 veículo\(s\)/);
+    expect(c.rendered_body).toContain('Versão contratual: v4 — Contrato v3 revisado (teste)');
+    expect(c.validation_code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(c.rendered_body).toContain(`Código de validação: ${c.validation_code}`);
+    expect(c.rendered_body).not.toMatch(/\{[a-zA-Z]+\}|—\s*$/m);
+    expect(createHash('sha256').update(c.rendered_body).digest('hex')).toBe(c.body_sha256);
+    // antes do aceite: código consultável como pendente; reabrir não troca o código
+    expect((await call(`validar?codigo=${c.validation_code}`)).json).toMatchObject({ found: true, status: 'awaiting_acceptance' });
+    expect((await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract.validation_code).toBe(c.validation_code);
+    // aceite: documento do responsável legal aceito; evidências com hash
+    const ok = await call(`proposal/${tk}`, { body: { action: 'accept_contract', verify: V, agree: true, name: 'Carla Ficticia', document: '52998224725', sha256: c.body_sha256 } });
+    expect(ok.status).toBe(200);
+    const row = (await sb.pool.query(`select * from contracts where validation_code=$1`, [c.validation_code])).rows[0];
+    expect(row.evidence).toMatchObject({ validation_code: c.validation_code, body_sha256: c.body_sha256, body_sha256_rechecked: true, signer: { document_matches: 'responsavel_legal' } });
+    expect(row.evidence.identity_checks).toHaveLength(4);
+    expect(createHash('sha256').update(canonicalJson(row.evidence)).digest('hex')).toBe(row.evidence_sha256);
+    const v = (await call(`validar?codigo=${c.validation_code.toLowerCase()}`)).json;
+    expect(v).toMatchObject({ found: true, status: 'accepted', body_sha256: c.body_sha256, signer_initials: 'C. F.', proposal: r.json.code });
+    expect(JSON.stringify(v)).not.toMatch(/52998224725|Carla|carla@/);
+    expect((await call('validar?codigo=AAAA-BBBB-CCCC')).json.found).toBe(false);
+    expect((await call('validar?codigo=x')).status).toBe(422);
+    // contrato aceito é imutável, inclusive para o backend
+    await expect(sb.pool.query(`update contracts set rendered_body='x' where id=$1`, [row.id])).rejects.toThrow(/imutável/);
+    await expect(sb.pool.query(`delete from contracts where id=$1`, [row.id])).rejects.toThrow();
+    await expect(sb.pool.query(`delete from contract_templates where id=$1`, [ins.rows[0].id])).rejects.toThrow();
   });
 
   it('cobrança individual: veículo ativado depois começa a pagar depois (instalação parcial sem prejuízo)', async () => {

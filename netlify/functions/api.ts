@@ -1,7 +1,7 @@
 import type { Context } from '@netlify/functions';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
 import { deliverOutbox } from './_lib/email';
-import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink } from './_lib/quotes';
+import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview } from './_lib/quotes';
 import { priceQuote, channelFor } from '../../src/shared/pricing';
 
 export const config = { path: '/api/*' };
@@ -106,6 +106,10 @@ async function adminRoute(req: Request, path: string) {
       overrides: Array.isArray(body.overrides) ? body.overrides : undefined, marginOverride, notes: optStr(body.notes, 2000) ?? undefined } });
     return json(r);
   }
+  if (path === 'admin/contract-preview') {
+    await staff(req, tenantId, ['owner']);
+    return json(await adminContractPreview(tenantId, body));
+  }
   if (path === 'admin/emails/send') {
     const who = await staff(req, tenantId, ['owner']);
     await rateLimit(`emails:${who.uid}`, 30, 3600);
@@ -151,6 +155,11 @@ export default async (req: Request, context: Context) => {
     const ua = req.headers.get('user-agent') ?? '';
 
     if (path === 'config' && req.method === 'GET') return await publicConfig(req);
+    if (path === 'validar' && req.method === 'GET') {
+      await rateLimit(`validar:${ih}`, 30, 3600);
+      const tenant = await resolveTenant(req);
+      return json(await validateContractCode(tenant.id, url.searchParams.get('codigo') ?? ''));
+    }
 
     if (path === 'visit' && req.method === 'POST') {
       const tenant = await resolveTenant(req);

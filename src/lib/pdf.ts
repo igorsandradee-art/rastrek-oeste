@@ -209,24 +209,54 @@ export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | '
   return doc;
 }
 
+/** Texto contratual (markdown simples) em PDF, com certificado de integridade/aceite e marca d'água opcional. */
+export async function contractTextPdf(o: { company: Company; title: string; subtitle?: string; body: string; certificate: string[]; watermark?: string }) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  await header(doc, o.company, o.title, o.subtitle);
+  let y = 50; const TW = W - 2 * M;
+  for (const raw of o.body.split('\n')) {
+    const line = raw.replace(/\*\*/g, '').trimEnd();
+    if (/^-{3,}$/.test(line.trim())) { y = ensure(doc, y + 2, 6); doc.setDrawColor(210, 210, 214); doc.line(M, y, W - M, y); y += 5; continue; }
+    const h = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (h) {
+      const size = h[1].length === 1 ? 12.5 : 11;
+      y = ensure(doc, y + 2, 12); doc.setFont('times', 'bold'); doc.setFontSize(size); doc.setTextColor(...INK);
+      for (const l of doc.splitTextToSize(h[2], TW)) { doc.text(l, h[1].length === 1 ? W / 2 : M, y, { align: h[1].length === 1 ? 'center' : 'left' }); y += size * 0.5; }
+      y += 1.5; continue;
+    }
+    doc.setFont('times', /^\*\*.*\*\*$/.test(raw.trim()) ? 'bold' : 'normal'); doc.setFontSize(10.5); doc.setTextColor(...INK);
+    const lines = line.trim() ? doc.splitTextToSize(line, TW) : [''];
+    for (const l of lines) { y = ensure(doc, y, 5); doc.text(l, M, y); y += line.trim() ? 4.9 : 2.2; }
+  }
+  const ch = 8 + o.certificate.length * 4.6;
+  y = ensure(doc, y + 6, ch + 4);
+  doc.setFillColor(246, 246, 247); doc.roundedRect(M, y, TW, ch, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...INK); doc.text('Certificado de integridade e aceite eletrônico', M + 4, y + 6);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.6); doc.setTextColor(...GRAY);
+  o.certificate.forEach((t, i) => doc.text(doc.splitTextToSize(t, TW - 8)[0], M + 4, y + 11 + i * 4.6));
+  if (o.watermark) {
+    for (let i = 1; i <= doc.getNumberOfPages(); i++) {
+      doc.setPage(i); doc.setTextColor(220, 60, 60); doc.setFont('helvetica', 'bold'); doc.setFontSize(30);
+      doc.saveGraphicsState(); doc.setGState(new (doc as any).GState({ opacity: 0.14 })); doc.text(o.watermark, W / 2, 160, { align: 'center', angle: 35 }); doc.restoreGraphicsState();
+    }
+  }
+  footer(doc, o.company);
+  return doc;
+}
+
+export function contractCertificate(c: { body_sha256: string; validation_code?: string | null; template_version?: number | null; accepted_at?: string | null; accepted_name?: string | null; accepted_document?: string | null; evidence_sha256?: string | null }, origin = typeof location !== 'undefined' ? location.origin : '') {
+  return [
+    c.accepted_at ? `Aceite eletrônico em ${new Date(c.accepted_at).toLocaleString('pt-BR', { timeZone: 'America/Bahia' })} (horário de Brasília/BA) por ${c.accepted_name ?? ''} — ${fmtDoc(c.accepted_document)}.` : 'Contrato pendente de aceite eletrônico.',
+    `Impressão digital SHA-256 do texto: ${c.body_sha256}`,
+    c.evidence_sha256 ? `SHA-256 das evidências do aceite: ${c.evidence_sha256}` : 'Evidências do aceite: registradas no momento da aceitação.',
+    `Versão do modelo: v${c.template_version ?? '—'}${c.validation_code ? `  •  Código de validação: ${c.validation_code}` : ''}`,
+    c.validation_code ? `Confira a autenticidade em ${origin}/validar/${c.validation_code}` : '',
+  ].filter(Boolean);
+}
+
 export async function contractPdf(p: Proposal) {
   const c = p.sensitive?.contract; if (!c) throw new Error('Contrato indisponível');
-  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  await header(doc, p.company, 'CONTRATO', `Proposta ${p.quote.code} • versão ${c.template_version}`);
-  let y = 50;
-  doc.setFont('times', 'normal'); doc.setFontSize(10.5); doc.setTextColor(...INK);
-  for (const para of c.rendered_body.split('\n')) {
-    const lines = para.trim() ? doc.splitTextToSize(para, W - 2 * M) : [''];
-    for (const l of lines) { y = ensure(doc, y, 5); doc.text(l, M, y); y += 4.9; }
-  }
-  y = ensure(doc, y + 6, 26);
-  doc.setFillColor(246, 246, 247); doc.roundedRect(M, y, W - 2 * M, 22, 2, 2, 'F');
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...GRAY);
-  const ev = c.accepted_at ? `Aceite eletrônico registrado em ${new Date(c.accepted_at).toLocaleString('pt-BR')} via link individual com verificação de identidade.` : 'Contrato pendente de aceite eletrônico.';
-  doc.text(ev, M + 4, y + 7); doc.text(`Impressão digital SHA-256 do texto: ${c.body_sha256}`, M + 4, y + 13);
-  doc.text(`Contratante: ${p.sensitive?.customer?.name ?? ''} — ${fmtDoc(p.sensitive?.customer?.document)}`, M + 4, y + 18);
-  footer(doc, p.company);
-  return doc;
+  return contractTextPdf({ company: p.company, title: 'CONTRATO', subtitle: `Proposta ${p.quote.code} • versão ${c.template_version}`, body: c.rendered_body, certificate: contractCertificate(c as any) });
 }
 
 export async function portfolioPdf(cfg: PublicConfig) {

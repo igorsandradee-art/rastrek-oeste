@@ -96,7 +96,7 @@ select test.expect_count('select * from public.partner_offers', 0, 'comercial n�
 select test.expect_error($$update public.quotes set monthly_total_cents = 100 where code = 'RO-TEST1'$$, 'comercial não altera condições aceitas');
 select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,null)$$, 'comercial não aprova pagamento');
 update public.price_rules set monthly_cents = 2 where true;
-select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'comercial não aprova contrato');
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1), 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)$$, 'comercial não aprova contrato');
 select test.expect_count($$select * from public.tickets where status = 'aberto'$$, 1, 'comercial vê tickets; update cross-tenant não teve efeito');
 update public.email_outbox set status = 'cancelled' where true;
 select test.expect_count($$select * from public.email_outbox where status = 'cancelled'$$, 0, 'comercial não altera fila de e-mails');
@@ -151,7 +151,8 @@ select test.expect_count($$select * from public.quotes where id = '00000000-0000
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 select test.expect_error($$update public.quotes set plan_selection = '{"i0":1}' where true$$, 'equipe não altera diretamente a seleção de planos do cliente');
 select test.expect_error($$update public.vehicles set monthly_cents = 1 where true$$, 'equipe não altera diretamente a mensalidade do veículo');
-select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'modelo com [PENDENTE] não pode ser aprovado');
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates where version = 3 limit 1), 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)$$, 'minuta v3 com PENDENTE DE REVISÃO não pode ser aprovada');
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1), 'Advogada Ficticia', 'OAB-BA 00000', current_date, true)$$, 'modelo com [PENDENTE] não pode ser aprovado');
 select test.expect_error($$select public.staff_delete_lead('00000000-0000-0000-0000-0000000000d1')$$, 'orçamento com pagamento não pode ser excluído');
 update public.tenant_members set role = 'installer' where user_id = '00000000-0000-0000-0000-0000000000a1';
 select test.expect_count('select * from public.audit_log', (select count(*)::int from public.audit_log where tenant_id = (select id from public.tenants where slug='rastrek-oeste')), 'auditoria restrita ao tenant');
@@ -169,8 +170,24 @@ update public.tenants set legal_name = 'Rastrek Oeste LTDA' where slug = 'rastre
 select test.expect_error($$insert into public.visits(tenant_id) values ((select id from public.tenants where slug='rastrek-oeste'))$$, 'equipe não insere visitas');
 insert into public.contract_templates(tenant_id, name, body, status) values ((select id from public.tenants where slug='rastrek-oeste'), 'T2', 'Contrato oficial {{contratante.nome}}', 'approved');
 select test.expect_count($$select * from public.contract_templates where name = 'T2' and status = 'draft'$$, 1, 'modelo inserido sempre como rascunho');
-select public.staff_approve_template((select id from public.contract_templates where name = 'T2'));
+select test.expect_error($$update public.contract_templates set status = 'approved' where name = 'T2'$$, 'aprovação direta (sem revisão jurídica) é bloqueada');
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates where name = 'T2'), 'Ana', '', current_date, true)$$, 'aprovação exige responsável e OAB');
+select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates where name = 'T2'), 'Advogada Ficticia', 'OAB-BA 00000', current_date, false)$$, 'aprovação exige confirmação expressa');
+select public.staff_approve_template((select id from public.contract_templates where name = 'T2'), 'Advogada Ficticia', 'OAB-BA 00000', current_date, true);
+select test.expect_count($$select * from public.contract_templates where name = 'T2' and legal_review->>'registration' = 'OAB-BA 00000' and legal_review ? 'body_sha256'$$, 1, 'revisão jurídica registrada com hash do texto');
+select test.expect_error($$delete from public.contract_templates where name = 'T2'$$, 'versão aprovada não é excluída');
+select test.expect_error($$update public.contract_templates set legal_review = '{}' where name = 'T2'$$, 'registro de revisão não é adulterado');
 select test.expect_error($$update public.contract_templates set body = 'alterado' where name = 'T2'$$, 'modelo aprovado é imutável');
+reset role;
+-- contrato aceito é imutável inclusive para o backend
+insert into public.contracts(tenant_id, quote_id, rendered_body, body_sha256, status, accepted_at, validation_code)
+  select tenant_id, id, 'texto aceito', 'h', 'accepted', now(), 'TEST-0000-0001' from public.quotes where code = 'RO-TEST1' and not exists (select 1 from public.contracts c where c.quote_id = quotes.id);
+select test.expect_error($$update public.contracts set rendered_body = 'adulterado' where validation_code = 'TEST-0000-0001'$$, 'texto de contrato aceito é imutável');
+select test.expect_error($$update public.contracts set validation_code = 'X' where validation_code = 'TEST-0000-0001'$$, 'código de validação imutável');
+select test.expect_error($$delete from public.contracts where validation_code = 'TEST-0000-0001'$$, 'contrato aceito não é excluído');
+update public.contracts set status = 'cancelled' where validation_code = 'TEST-0000-0001';
+select test.expect_count($$select * from public.contracts where validation_code = 'TEST-0000-0001' and rendered_body = 'texto aceito' and status = 'cancelled'$$, 1, 'cancelamento preserva o texto');
+set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 reset role;
 select test.expect_count($$select * from public.tenants where legal_name = 'Rastrek Oeste LTDA'$$, 1, 'proprietário edita razão social');
 

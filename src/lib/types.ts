@@ -28,7 +28,7 @@ export interface Proposal {
   verified: boolean;
   sensitive: null | {
     due_day?: number | null;
-    customer: any; contract: { rendered_body: string; body_sha256: string; status: string; accepted_at: string | null; template_version: number } | null;
+    customer: any; contract: { rendered_body: string; body_sha256: string; status: string; accepted_at: string | null; template_version: number; validation_code?: string | null; evidence_sha256?: string | null; accepted_name?: string | null; accepted_document?: string | null } | null;
     payments: { id: string; kind: string; installment: number; amount_cents: number; due_date: string | null; status: string; txid: string | null; rejection_reason: string | null }[];
     installation: { status: string; scheduled_date: string | null; scheduled_time: string | null; address: string | null } | null;
     vehicles: any[]; pix: { key: string; key_type: string | null; beneficiary: string | null; city: string | null; instructions: string | null } | null;
