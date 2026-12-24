@@ -8,7 +8,7 @@ import { getAttribution } from '@/lib/tracking';
 import { Logo } from '@/components/brand';
 import { Button, Field, Input, Checkbox, Notice, Spinner, cx, useToast, Modal } from '@/components/ui';
 import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
-import { maskPhone, normalizePhone, onlyDigits, isCPF, isCNPJ, maskDoc, isEmail } from '@/shared/validators';
+import { maskPhone, normalizePhone, onlyDigits, isCPF, isCNPJ, isEmail } from '@/shared/validators';
 import type { PublicConfig } from '@/lib/types';
 
 type CustomerType = 'pf' | 'pj' | 'frota';
@@ -137,9 +137,9 @@ export default function Simulator() {
   const toast = useToast();
   const [params] = useSearchParams();
   const startedAt = useRef(Date.now());
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(1); // coleta mínima: começa direto nos dados de contato
   const [dir, setDir] = useState(1);
-  const [type, setType] = useState<CustomerType>((params.get('tipo') as CustomerType) || 'pf');
+  const [type, setType] = useState<CustomerType>('pf'); // PF/PJ é escolhido no cadastro da contratação
   const [d, setD] = useState({ contact_name: '', company_name: '', trade_name: '', responsible_name: '', document: '', whatsapp: '', email: '', city: '' });
   const [partner, setPartner] = useState<PartnerLink>('none');
   const [offerId, setOfferId] = useState('');
@@ -187,7 +187,7 @@ export default function Simulator() {
     return !Object.keys(e).length;
   };
   // Sem parceria divulgada, a etapa "Parcerias" é pulada.
-  const skip = (n: number) => (n === 2 && !xgs);
+  const skip = (n: number) => n === 0 || (n === 2 && !xgs);
   const go = (n: number) => { if (n > step && !validate(step)) return; const t = skip(n) ? n + (n > step ? 1 : -1) : n; setDir(t > step ? 1 : -1); setStep(t); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const shown = STEPS.filter((_, i) => !skip(i));
   const shownIdx = shown.indexOf(STEPS[step]);
@@ -242,16 +242,11 @@ export default function Simulator() {
             {step === 1 && (
               <>
                 <h1 className="mt-2 text-3xl font-bold tracking-tight">Seus dados de contato</h1>
-                <p className="mt-2 text-ink-300">Usamos para enviar sua proposta. Não é preciso criar conta.</p>
+                <p className="mt-2 text-ink-300">Só o essencial para enviar sua proposta. CPF/CNPJ e endereço apenas na contratação.</p>
                 <div className="mt-8 grid gap-4 sm:grid-cols-2">
-                  {type !== 'pf' && <Field label="Razão social / empresa" error={errors.company_name} className="sm:col-span-2"><Input value={d.company_name} onChange={set('company_name')} autoComplete="organization" /></Field>}
-                  {type !== 'pf' && <Field label="Nome fantasia (opcional)"><Input value={d.trade_name} onChange={set('trade_name')} /></Field>}
-                  <Field label={type === 'pf' ? 'Nome completo' : 'Seu nome (contato)'} error={errors.contact_name}><Input value={d.contact_name} onChange={set('contact_name')} autoComplete="name" /></Field>
-                  {type !== 'pf' && <Field label="Responsável pela empresa (opcional)"><Input value={d.responsible_name} onChange={set('responsible_name')} /></Field>}
+                  <Field label="Nome" error={errors.contact_name}><Input value={d.contact_name} onChange={set('contact_name')} autoComplete="name" /></Field>
                   <Field label="WhatsApp" error={errors.whatsapp}><Input inputMode="tel" autoComplete="tel" placeholder="(77) 90000-0000" value={maskPhone(d.whatsapp)} onChange={(e) => setD({ ...d, whatsapp: onlyDigits(e.target.value) })} /></Field>
-                  <Field label="Cidade" error={errors.city}><Input value={d.city} onChange={set('city')} autoComplete="address-level2" /></Field>
-                  <Field label="E-mail (opcional)" error={errors.email}><Input type="email" value={d.email} onChange={set('email')} autoComplete="email" /></Field>
-                  <Field label={`${type === 'pf' ? 'CPF' : 'CNPJ'} (opcional nesta etapa)`} error={errors.document} hint="Necessário apenas na contratação."><Input inputMode="numeric" value={maskDoc(d.document)} onChange={(e) => setD({ ...d, document: onlyDigits(e.target.value) })} /></Field>
+                  <Field label="Cidade" error={errors.city} className="sm:col-span-2"><Input value={d.city} onChange={set('city')} autoComplete="address-level2" /></Field>
                 </div>
               </>
             )}
@@ -343,7 +338,7 @@ export default function Simulator() {
 
       <div className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/5 pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <Button variant="ghost" onClick={() => (step === 0 ? nav('/') : go(step - 1))} icon={<ArrowLeft className="size-4" />}>Voltar</Button>
+          <Button variant="ghost" onClick={() => (step <= 1 ? nav('/') : go(step - 1))} icon={<ArrowLeft className="size-4" />}>Voltar</Button>
           {step < 4 ? <Button size="lg" onClick={() => go(step + 1)}>Continuar <ArrowRight className="size-4" /></Button>
             : <Button size="lg" loading={busy} onClick={submit}>Gerar minha proposta</Button>}
         </div>

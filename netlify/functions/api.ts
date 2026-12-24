@@ -1,5 +1,6 @@
 import type { Context } from '@netlify/functions';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
+import { deliverOutbox } from './_lib/email';
 import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink } from './_lib/quotes';
 import { priceQuote, channelFor } from '../../src/shared/pricing';
 
@@ -104,6 +105,11 @@ async function adminRoute(req: Request, path: string) {
     const r = await createQuote(tenant, input, { manual: { user_id: who.uid, manualDiscountBp: Number(body.manualDiscountBp) || 0,
       overrides: Array.isArray(body.overrides) ? body.overrides : undefined, marginOverride, notes: optStr(body.notes, 2000) ?? undefined } });
     return json(r);
+  }
+  if (path === 'admin/emails/send') {
+    const who = await staff(req, tenantId, ['owner']);
+    await rateLimit(`emails:${who.uid}`, 30, 3600);
+    return json(await deliverOutbox(tenantId));
   }
   if (path === 'admin/link') {
     await staff(req, tenantId, ['owner', 'commercial']);

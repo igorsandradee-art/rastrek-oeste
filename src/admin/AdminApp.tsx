@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LayoutDashboard, Kanban, FileText, Users, Car, BadgeCheck, FileSignature, Wallet, Wrench, BookImage, Calculator, Gift, Percent, Handshake, Megaphone, BarChart3, UserCog, Settings, Building, Bell, LogOut, Menu, X, Plus } from 'lucide-react';
+import { LifeBuoy, Boxes, Mail, LayoutDashboard, Kanban, FileText, Users, Car, BadgeCheck, FileSignature, Wallet, Wrench, BookImage, Calculator, Gift, Percent, Handshake, Megaphone, BarChart3, UserCog, Settings, Building, Bell, LogOut, Menu, X, Plus } from 'lucide-react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { Logo } from '@/components/brand';
 import { Button, Field, Input, Notice, Spinner, Select, useToast, cx } from '@/components/ui';
@@ -29,6 +29,9 @@ const Reports = P(() => import('./pages/Reports'));
 const UsersPage = P(() => import('./pages/Users'));
 const SettingsPage = P(() => import('./pages/Settings'));
 const Platform = P(() => import('./pages/Platform'));
+const Tickets = P(() => import('./pages/Operations').then((m) => ({ default: m.TicketsPage })));
+const Stock = P(() => import('./pages/Operations').then((m) => ({ default: m.StockPage })));
+const Emails = P(() => import('./pages/Operations').then((m) => ({ default: m.EmailsPage })));
 
 /** Painel exclusivo do proprietário. */
 export const ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || 'rastrekoeste@gmail.com').toLowerCase();
@@ -48,6 +51,9 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { to: 'contratos', label: 'Contratos', icon: FileSignature, roles: ['owner', 'commercial', 'financial'] },
     { to: 'pagamentos', label: 'Pagamentos', icon: Wallet, roles: ['owner', 'financial', 'commercial'] },
     { to: 'instalacoes', label: 'Instalações', icon: Wrench, roles: ['owner', 'commercial', 'financial', 'installer'] },
+    { to: 'estoque', label: 'Estoque', icon: Boxes, roles: ['owner', 'commercial', 'financial', 'installer'] },
+    { to: 'tickets', label: 'Tickets', icon: LifeBuoy, roles: ['owner', 'commercial', 'financial', 'installer'] },
+    { to: 'emails', label: 'E-mails', icon: Mail, roles: ['owner', 'commercial'] },
   ] },
   { group: 'Configuração', items: [
     { to: 'catalogo', label: 'Catálogo automotivo', icon: BookImage, roles: ['owner', 'commercial'] },
@@ -249,6 +255,9 @@ function Shell() {
             <Route path="contratos" element={<Contracts />} />
             <Route path="pagamentos" element={<Payments />} />
             <Route path="instalacoes" element={<Installations />} />
+            <Route path="estoque" element={<Stock />} />
+            <Route path="tickets" element={<Tickets />} />
+            <Route path="emails" element={<Emails />} />
             <Route path="catalogo" element={<Catalog />} />
             <Route path="precos" element={<Pricing />} />
             <Route path="beneficios" element={<Benefits />} />

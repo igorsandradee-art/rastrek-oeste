@@ -16,7 +16,7 @@ export const STATUS: Record<string, Record<string, [string, Tone]>> = {
   payment_status: { not_started: ['—', 'gray'], awaiting: ['Aguardando', 'amber'], proof_received: ['Comprovante recebido', 'blue'], in_review: ['Em conferência', 'blue'], approved: ['Aprovado', 'green'], rejected: ['Rejeitado', 'red'], waived: ['Isento', 'gray'], cancelled: ['Cancelado', 'gray'] },
   installation_status: { not_released: ['Não liberada', 'gray'], to_schedule: ['A agendar', 'amber'], scheduled: ['Agendada', 'blue'], done: ['Concluída', 'green'], cancelled: ['Cancelada', 'gray'] },
   client_status: { lead: ['Lead', 'gray'], contracting: ['Contratando', 'blue'], active: ['Ativo', 'green'], inactive: ['Inativo', 'gray'] },
-  vehicle_status: { pending_install: ['Aguardando instalação', 'amber'], active: ['Ativo', 'green'], inactive: ['Inativo', 'gray'] },
+  vehicle_status: { pending_data: ['Aguardando cadastro', 'gray'], pending_install: ['Aguardando instalação', 'amber'], active: ['Ativo', 'green'], inactive: ['Inativo', 'gray'] },
   validation: { pending: ['Pendente', 'amber'], approved: ['Aprovado', 'green'], rejected: ['Reprovado', 'red'] },
   template: { draft: ['Rascunho', 'amber'], approved: ['Aprovado', 'green'], archived: ['Arquivado', 'gray'] },
 };

@@ -209,7 +209,7 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
   const phone = fmtPhone(customer?.phone);
   const lineMonthly = new Map<string, number>((tr.lines ?? []).map((l: any) => [l.category_id, l.unitMonthly]));
   const bens = vehicles.length ? [`Total de Rastreadores Instalados: ${vehicles.length} unidade(s).`, '',
-    ...vehicles.map((v) => `Placa: ${v.plate ?? '—'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(q.selected_tier)}${lineMonthly.has(v.category_id) ? ` (R$ ${num(lineMonthly.get(v.category_id)!)}/mês)` : ''}`)].join('\n') : '';
+    ...vehicles.map((v) => `Placa: ${v.plate ?? 'a cadastrar'}   Marca: ${v.brand_name ?? '—'}   Modelo: ${[v.model_name, v.year].filter(Boolean).join(' ') || '—'}   Plano: ${PLAN(q.selected_tier)}${lineMonthly.has(v.category_id) ? ` (R$ ${num(lineMonthly.get(v.category_id)!)}/mês)` : ''}`)].join('\n') : '';
   const dd = Number(q.contract_data?.due_day);
   const due = dd >= 1 && dd <= 28 ? `Todo dia ${dd}` : '';
   return {
@@ -288,7 +288,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
       sb.from('contracts').select('rendered_body,body_sha256,status,accepted_at,template_version').eq('quote_id', q.id).maybeSingle(),
       sb.from('payments').select('id,kind,installment,amount_cents,due_date,status,txid,rejection_reason').eq('quote_id', q.id).order('installment'),
       sb.from('installations').select('status,scheduled_date,scheduled_time,address').eq('quote_id', q.id).maybeSingle(),
-      sb.from('vehicles').select('quote_item_id,brand_name,model_name,year,plate,color,chassis,renavam,status').eq('quote_id', q.id).order('created_at'),
+      sb.from('vehicles').select('id,quote_item_id,category_name,brand_name,model_name,year,plate,plate_missing_reason,color,chassis,renavam,engine,nickname,status,doc_paths').eq('quote_id', q.id).order('created_at'),
     ]);
     const customer = q.customer_id ? (await sb.from('customers').select('person_type,name,trade_name,document,responsible_name,responsible_document,email,phone,address_zip,address_street,address_number,address_complement,address_district,address_city,address_state').eq('id', q.customer_id).single()).data : null;
     sensitive = {
@@ -350,10 +350,33 @@ function sniffMime(buf: Buffer): string | null {
   if (buf.subarray(0, 4).toString() === '%PDF') return 'application/pdf';
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   return null;
 }
+const DOC_MIME: Record<string, string> = { ...PROOF_MIME, 'image/webp': 'webp' };
+const VEHICLE_DOCS = ['foto', 'crlv', 'licenciamento', 'seguro', 'comprovante'] as const;
+const MAX_DOC = 10 * 1024 * 1024;
+const YEAR_MAX = () => new Date().getFullYear() + 1;
+/** Ficha do veículo enviada pelo cliente (após a aprovação do pagamento). */
+function vehicleFields(v: any) {
+  const errs: string[] = [];
+  const plateRaw = str(v.plate, 10); const reason = optStr(v.plate_missing_reason, 160);
+  let plate: string | null = null;
+  if (plateRaw) { if (!isPlate(plateRaw)) errs.push(`Placa inválida: ${plateRaw}`); else plate = normalizePlate(plateRaw); }
+  else if (!reason || reason.length < 5) errs.push('Informe a placa ou justifique a ausência (ex.: veículo 0 km)');
+  const year = Number(v.year); if (!(year >= 1950 && year <= YEAR_MAX())) errs.push('Ano do veículo inválido');
+  const brand = str(v.brand_name, 60), model = str(v.model_name, 80), color = str(v.color, 30);
+  if (brand.length < 2 || model.length < 1) errs.push('Informe marca e modelo');
+  if (!color) errs.push('Cor do veículo obrigatória');
+  const chassis = optStr(v.chassis, 30)?.toUpperCase().replace(/\s/g, '') ?? null;
+  if (chassis && !/^[A-HJ-NPR-Z0-9]{17}$/.test(chassis)) errs.push('Chassi inválido (17 caracteres)');
+  if (!plate && !chassis) errs.push('Sem placa, informe o chassi');
+  return { errs, row: { plate, plate_missing_reason: plate ? null : reason, year, brand_name: brand, model_name: model, color, chassis,
+    renavam: optStr(v.renavam, 20), engine: optStr(v.engine, 40), nickname: optStr(v.nickname, 40) } };
+}
 
-const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm']);
+const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm',
+  'submit_vehicle', 'vehicle_doc_upload_url', 'vehicle_doc_confirm']);
 /** Bloqueado salvo se BLOCK_CONTRACTING=false for definido explicitamente. */
 export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true') !== 'false';
 
@@ -401,6 +424,14 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
           throw new HttpError(409, 'Esta condição passa por aprovação da nossa equipe. Entraremos em contato em breve.');
         }
       }
+      // Frota grande: aprovação comercial (margem e estoque conferidos) antes de seguir para contrato e pagamento.
+      const st0 = (await sb.from('tenant_settings').select('large_fleet_threshold').eq('tenant_id', tenantId).single()).data as any;
+      const qty = (q.pricing?.totalVehicles ?? 0) as number;
+      if (qty >= (st0?.large_fleet_threshold ?? 10) && !q.fleet_approved_at) {
+        await logEvent(tenantId, q.id, 'fleet_approval_required', `Frota de ${qty} veículos aguarda aprovação comercial (plano ${tier})`);
+        await notify(tenantId, 'fleet_approval', 'Aprovação de frota pendente', `${q.company_name || q.contact_name} — ${q.code} (${qty} veículos)`, `/admin/orcamentos/${q.id}`);
+        throw new HttpError(409, 'Propostas de frota passam por aprovação comercial e conferência de equipamentos. Nossa equipe entrará em contato em breve.');
+      }
       const totals = { selected_tier: tier, adhesion_total_cents: t.adhesion, monthly_total_cents: t.monthly, contract_total_cents: t.contractTotal };
       if (needsPartnerValidation(q.channel) && q.partner_status !== 'approved') {
         const s = (await sb.from('tenant_settings').select('partner_validation_hours').eq('tenant_id', tenantId).single()).data as any;
@@ -431,7 +462,7 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       await requireVerify(q, verify);
       if (!['data_pending', 'awaiting_template', 'awaiting_acceptance'].includes(q.contract_status)) throw new HttpError(409, 'Etapa de contratação indisponível');
       const p = body.person ?? {};
-      const person_type = q.customer_type === 'pf' ? 'pf' : 'pj';
+      const person_type = ['pf', 'pj'].includes(body.person_type) ? body.person_type : q.customer_type === 'pf' ? 'pf' : 'pj';
       const document = onlyDigits(str(p.document, 20));
       const errs: string[] = [];
       if (person_type === 'pf' ? !isCPF(document) : !isCNPJ(document)) errs.push(person_type === 'pf' ? 'CPF inválido' : 'CNPJ inválido');
@@ -443,14 +474,25 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
         if (str(p.responsible_name, 120).length < 3) errs.push('Informe o responsável legal');
         if (!isCPF(respDoc)) errs.push('CPF do responsável inválido');
       }
+      const birth = str(p.birth_date, 10) || null;
+      if (person_type === 'pf') {
+        const b = birth ? new Date(birth + 'T12:00:00Z') : null;
+        const age = b ? (Date.now() - b.getTime()) / (365.25 * 86400000) : 0;
+        if (!b || isNaN(age) || age < 18 || age > 120) errs.push('Data de nascimento inválida (contratante maior de 18 anos)');
+      }
+      const gender = ['feminino', 'masculino', 'outro', 'nao_informar'].includes(p.gender) ? p.gender : null;
+      const country = (str(p.country, 2) || 'BR').toUpperCase();
+      const landlineRaw = str(p.landline, 30); const landline = landlineRaw ? onlyDigits(landlineRaw) : null;
+      if (landline && !(landline.length >= 10 && landline.length <= 11)) errs.push('Telefone fixo inválido');
       const zip = onlyDigits(str(p.address_zip, 12));
       if (zip.length !== 8) errs.push('CEP inválido');
       for (const f of ['address_street', 'address_number', 'address_district', 'address_city']) if (!str(p[f], 120)) errs.push('Endereço incompleto');
       const uf = str(p.address_state, 2).toUpperCase(); if (!/^[A-Z]{2}$/.test(uf)) errs.push('UF inválida');
       const items = must(await sb.from('quote_items').select('*').eq('quote_id', q.id).order('sort')) as any[];
       const expected = items.reduce((s, i) => s + i.quantity, 0);
-      const vs = Array.isArray(body.vehicles) ? body.vehicles.slice(0, expected) : [];
-      if (vs.length !== expected) errs.push(`Informe os dados dos ${expected} veículo(s)`);
+      // Veículos podem ser cadastrados agora ou depois da aprovação do pagamento (ficha individual).
+      const vs = Array.isArray(body.vehicles) && body.vehicles.length ? body.vehicles.slice(0, expected) : [];
+      if (vs.length && vs.length !== expected) errs.push(`Informe os dados dos ${expected} veículo(s)`);
       const plates = new Set<string>();
       for (const v of vs) {
         if (!isPlate(str(v.plate, 10))) { errs.push(`Placa inválida: ${str(v.plate, 10) || '(vazia)'}`); continue; }
@@ -460,15 +502,16 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
         if (!items.find((i) => i.id === v.quote_item_id)) errs.push('Veículo não pertence à proposta');
       }
       const dueDay = Number(body.due_day);
-      if (!(Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 28)) errs.push('Escolha o dia de vencimento das mensalidades');
+      const dd = ((await sb.from('tenant_settings').select('due_days').eq('tenant_id', tenantId).single()).data as any)?.due_days ?? [1, 5, 10, 15, 20, 25, 30];
+      if (!dd.includes(dueDay)) errs.push('Escolha o dia de vencimento das mensalidades');
       if (errs.length) throw new HttpError(422, [...new Set(errs)].join('. '));
       // Verifica distribuição por item
-      for (const it of items) if (vs.filter((v: any) => v.quote_item_id === it.id).length !== it.quantity) throw new HttpError(422, 'Quantidade de veículos por categoria não confere com a proposta');
+      if (vs.length) for (const it of items) if (vs.filter((v: any) => v.quote_item_id === it.id).length !== it.quantity) throw new HttpError(422, 'Quantidade de veículos por categoria não confere com a proposta');
 
       const customerRow = {
         tenant_id: tenantId, person_type, name, trade_name: optStr(p.trade_name, 160), document,
         responsible_name: person_type === 'pj' ? str(p.responsible_name, 120) : name, responsible_document: person_type === 'pj' ? respDoc : document,
-        email, phone, address_zip: zip, address_street: str(p.address_street, 160), address_number: str(p.address_number, 20),
+        email, phone, landline, birth_date: person_type === 'pf' ? birth : null, gender: person_type === 'pf' ? gender : null, country, address_zip: zip, address_street: str(p.address_street, 160), address_number: str(p.address_number, 20),
         address_complement: optStr(p.address_complement, 80), address_district: str(p.address_district, 80), address_city: str(p.address_city, 80), address_state: uf,
         status: 'contracting',
       };
@@ -480,14 +523,20 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
         must(await sb.from('customers').update(existing.data.status === 'active' ? upd : customerRow).eq('id', customerId));
       } else customerId = (must(await sb.from('customers').insert(customerRow).select('id').single()) as any).id;
 
-      must(await sb.from('vehicles').delete().eq('quote_id', q.id).eq('status', 'pending_install'));
-      must(await sb.from('vehicles').insert(vs.map((v: any) => {
+      must(await sb.from('vehicles').delete().eq('quote_id', q.id).in('status', ['pending_install', 'pending_data']));
+      const tierOf = (it: any) => it.pricing?.[q.selected_tier]?.appliedTier ?? q.selected_tier;
+      const vrows = vs.length ? vs.map((v: any) => {
         const it = items.find((i) => i.id === v.quote_item_id)!;
-        const line = it.pricing?.[q.selected_tier];
         return { tenant_id: tenantId, customer_id: customerId, quote_id: q.id, quote_item_id: it.id, category_id: it.category_id, category_name: it.category_name,
           brand_name: optStr(v.brand_name, 60) ?? it.brand_name, model_name: optStr(v.model_name, 80) ?? it.model_name, year: Number(v.year),
-          plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), tier: line?.appliedTier ?? q.selected_tier };
-      })));
+          plate: normalizePlate(v.plate), color: str(v.color, 30), chassis: optStr(v.chassis, 30), renavam: optStr(v.renavam, 20), tier: tierOf(it),
+          status: 'pending_install', data_submitted_at: new Date().toISOString() };
+      }) : items.flatMap((it) => Array.from({ length: it.quantity }, () => ({ tenant_id: tenantId, customer_id: customerId, quote_id: q.id, quote_item_id: it.id,
+          category_id: it.category_id, category_name: it.category_name, brand_name: it.brand_name, model_name: it.model_name, year: it.year, tier: tierOf(it), status: 'pending_data' })));
+      for (let i = 0; i < vrows.length; i += 500) {
+        const r = await sb.from('vehicles').insert(vrows.slice(i, i + 500));
+        if (r.error) throw new HttpError(r.error.code === '23505' ? 409 : 500, r.error.code === '23505' ? 'Placa ou chassi já cadastrado em outro contrato' : 'Falha ao registrar veículos');
+      }
       must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, due_day: dueDay, submitted_at: new Date().toISOString() } }).eq('id', q.id));
       q.customer_id = customerId; q.contract_data = { ...(q.contract_data ?? {}), due_day: dueDay };
       const ready = await tryPrepareContract(q);
@@ -559,6 +608,50 @@ export async function proposalAction(token: string, body: any, meta: { ip_hash: 
       must(await sb.from('quotes').update({ payment_status: 'proof_received' }).eq('id', q.id));
       await logEvent(tenantId, q.id, 'proof_received', 'Cliente enviou comprovante PIX');
       await notify(tenantId, 'proof_received', 'Comprovante PIX recebido', `${q.company_name || q.contact_name} — ${q.code}. Confira a entrada no banco antes de aprovar.`, '/admin/pagamentos');
+      return { ok: true };
+    }
+    case 'submit_vehicle': {
+      await requireVerify(q, verify);
+      if (q.payment_status !== 'approved') throw new HttpError(409, 'O cadastro dos veículos é liberado após a aprovação do pagamento');
+      const id = str(body.vehicle_id, 40);
+      const v = (await sb.from('vehicles').select('id,status,quote_id').eq('id', id).eq('quote_id', q.id).maybeSingle()).data as any;
+      if (!v) throw new HttpError(404, 'Veículo não encontrado');
+      if (v.status === 'active') throw new HttpError(409, 'Veículo já instalado; fale com a equipe para alterar');
+      const { errs, row } = vehicleFields(body.vehicle ?? {});
+      if (errs.length) throw new HttpError(422, [...new Set(errs)].join('. '));
+      const r = await sb.from('vehicles').update({ ...row, status: 'pending_install', data_submitted_at: new Date().toISOString() }).eq('id', id);
+      if (r.error) throw new HttpError(r.error.code === '23505' ? 409 : 500, r.error.code === '23505' ? 'Placa ou chassi já cadastrado' : 'Falha ao salvar o veículo');
+      const pending = (await sb.from('vehicles').select('id', { count: 'exact', head: true }).eq('quote_id', q.id).eq('status', 'pending_data')).count ?? 0;
+      await logEvent(tenantId, q.id, 'vehicle_data', `Cliente cadastrou o veículo ${row.plate ?? row.chassis}`);
+      if (!pending) await notify(tenantId, 'vehicles_ready', 'Cadastro de veículos concluído', `${q.company_name || q.contact_name} — ${q.code}: pronto para agendar a instalação.`, '/admin/instalacoes');
+      return { ok: true, pending };
+    }
+    case 'vehicle_doc_upload_url':
+    case 'vehicle_doc_confirm': {
+      await requireVerify(q, verify);
+      if (q.payment_status !== 'approved') throw new HttpError(409, 'Documentos são enviados após a aprovação do pagamento');
+      const id = str(body.vehicle_id, 40); const kind = str(body.kind, 20) as (typeof VEHICLE_DOCS)[number];
+      if (!VEHICLE_DOCS.includes(kind)) throw new HttpError(422, 'Tipo de documento inválido');
+      const v = (await sb.from('vehicles').select('id,doc_paths').eq('id', id).eq('quote_id', q.id).maybeSingle()).data as any;
+      if (!v) throw new HttpError(404, 'Veículo não encontrado');
+      if (action === 'vehicle_doc_upload_url') {
+        await rateLimit(`vdoc:${q.id}`, 60, 3600);
+        const mime = str(body.mime, 40); const size = Number(body.size);
+        if (!DOC_MIME[mime]) throw new HttpError(422, 'Envie PDF, JPG, PNG ou WEBP');
+        if (!(size > 0 && size <= MAX_DOC)) throw new HttpError(422, 'Arquivo deve ter até 10 MB');
+        const path = `${tenantId}/vehicles/${id}/${kind}-${Date.now()}-${randomCode(6)}.${DOC_MIME[mime]}`;
+        const r = await sb.storage.from('ops-files').createSignedUploadUrl(path);
+        if (r.error) throw new HttpError(500, 'Falha ao preparar envio');
+        return { ok: true, path, token: r.data.token, signedUrl: r.data.signedUrl };
+      }
+      const path = str(body.path, 220);
+      if (!path.startsWith(`${tenantId}/vehicles/${id}/${kind}-`)) throw new HttpError(422, 'Arquivo inválido');
+      const dl = await sb.storage.from('ops-files').download(path);
+      if (dl.error || !dl.data) throw new HttpError(422, 'Arquivo não encontrado. Envie novamente.');
+      const buf = Buffer.from(await dl.data.arrayBuffer());
+      if (!sniffMime(buf) || buf.length > MAX_DOC) { await sb.storage.from('ops-files').remove([path]); throw new HttpError(422, 'Arquivo inválido. Envie PDF, JPG, PNG ou WEBP de até 10 MB.'); }
+      must(await sb.from('vehicles').update({ doc_paths: { ...(v.doc_paths ?? {}), [kind]: path } }).eq('id', id));
+      await logEvent(tenantId, q.id, 'vehicle_doc', `Documento enviado (${kind})`);
       return { ok: true };
     }
     default:

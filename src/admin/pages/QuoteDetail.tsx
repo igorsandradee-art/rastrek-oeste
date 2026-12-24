@@ -84,6 +84,11 @@ export default function QuoteDetail() {
           </div>
         )}
       </div>
+      {(q.pricing?.totalVehicles ?? 0) >= 10 && !['won', 'lost'].includes(q.quote_status) && (
+        <Notice className="mb-4" tone={q.fleet_approved_at ? 'success' : 'warn'} title={q.fleet_approved_at ? `Frota aprovada em ${fmtDate(q.fleet_approved_at, true)}` : `Frota de ${q.pricing.totalVehicles} veículos aguarda aprovação comercial`}>
+          {!q.fleet_approved_at && <div className="flex flex-wrap items-center gap-3"><span>Antes do contrato e do pagamento: confira margem saudável e estoque de rastreadores.</span>
+            {can('owner', 'commercial') && <Button size="sm" loading={busy === 'staff_approve_fleet'} onClick={() => confirm('Confirma margem e disponibilidade de equipamentos para esta frota?') && rpc('staff_approve_fleet', { p_quote: q.id }, 'Frota aprovada')}>Aprovar frota</Button>}</div>}
+        </Notice>)}
       {link && (
         <Notice tone="success" title="Link de acesso do cliente">
           <div className="mt-1 flex flex-wrap items-center gap-2"><code className="break-all rounded bg-black/30 px-2 py-1 text-xs">{link}</code>

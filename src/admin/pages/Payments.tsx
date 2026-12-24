@@ -6,6 +6,7 @@ import { fmtBRL } from '@/shared/money';
 import { DataTable, PageHeader, StatusBadge, Stat, fmtDate, statusText, type Col } from '../components';
 import { useAdmin, useData } from '../ctx';
 import { waMessage, waTo } from '../whats';
+import { BillingPanel } from './Operations';
 
 type Tab = 'review' | 'awaiting' | 'monthly' | 'approved';
 function Review({ pay, onClose, onDone }: { pay: any; onClose: () => void; onDone: () => void }) {
@@ -53,6 +54,7 @@ function Review({ pay, onClose, onDone }: { pay: any; onClose: () => void; onDon
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Observações / motivo da rejeição (obrigatório para rejeitar)" />
           </>}
           {pay.rejection_reason && <p className="text-xs text-red-300">Última rejeição: {pay.rejection_reason}</p>}
+          <BillingPanel pay={pay} onSaved={onDone} />
         </div>
       </div>
     </Modal>

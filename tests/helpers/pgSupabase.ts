@@ -17,6 +17,7 @@ class Query implements PromiseLike<any> {
   in(col: string, val: any[]) { this.filters.push({ col, op: 'in', val }); return this; }
   gte(col: string, val: any) { this.filters.push({ col, op: '>=', val }); return this; }
   lte(col: string, val: any) { this.filters.push({ col, op: '<=', val }); return this; }
+  lt(col: string, val: any) { this.filters.push({ col, op: '<', val }); return this; }
   order(col: string, o?: { ascending?: boolean }) { this._order.push(`${ident(col)} ${o?.ascending === false ? 'desc' : 'asc'}`); return this; }
   limit(n: number) { this._limit = n; return this; }
   maybeSingle() { this._single = 'maybe'; return this; }

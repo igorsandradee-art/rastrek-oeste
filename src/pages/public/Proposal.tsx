@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, Share2, MessageCircle, Check, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper } from 'lucide-react';
+import { Download, Share2, MessageCircle, Check, Clock, RefreshCw, Sparkles, ChevronDown, PartyPopper, ArrowRight } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
 import { waLink } from '@/lib/config';
 import { Logo, BenefitIcon } from '@/components/brand';
@@ -11,7 +11,7 @@ import { fmtBRL } from '@/shared/money';
 const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 import type { Proposal } from '@/lib/types';
 import type { PublicTier } from '@/shared/pricing';
-import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, verifyKey } from './proposal/Steps';
+import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, VehicleRegistration, PreContractSummary, verifyKey } from './proposal/Steps';
 
 const TIMELINE = [
   { k: 'proposal', l: 'Proposta' }, { k: 'contract', l: 'Contrato' }, { k: 'payment', l: 'Pagamento' }, { k: 'installation', l: 'Instalação' }, { k: 'active', l: 'Ativo' },
@@ -27,19 +27,19 @@ function PlanCard({ t, term, selected, highlight, canContract, onContract, benef
       {selected && <Badge tone="gold" className="absolute -top-3 left-6 bg-ink-950">Plano escolhido</Badge>}
       <p className="text-sm font-semibold uppercase tracking-[0.2em] text-gold-400">{tierLabel[t.tier]}</p>
       {!t.available ? (
-        <p className="mt-4 text-sm text-ink-300">{t.reason === 'premium_unavailable' ? 'Assistência de guincho disponível apenas para motos e carros.' : 'Indisponível nas condições atuais.'}</p>
+        <p className="mt-4 text-sm text-ink-300">{t.reason === 'premium_unavailable' ? 'Assistência de guincho disponível para motos, carros e caminhonetes/SUV.' : 'Indisponível nas condições atuais.'}</p>
       ) : (
         <>
           <div className="mt-4">
             {disc && <p className="text-sm text-ink-400 line-through">{fmtBRL(t.convMonthly)}/mês</p>}
             <p className="flex items-end gap-1"><span className="text-4xl font-bold tracking-tight">{fmtBRL(t.monthly)}</span><span className="pb-1 text-ink-300">/mês</span></p>
-            {disc && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">Você economiza {fmtBRL(t.monthlySavings)}/mês · {fmtBRL(t.contractSavings)} no contrato</p>}
+            {disc && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">Você economiza {fmtBRL(t.monthlySavings)}/mês</p>}
           </div>
           <dl className="mt-5 space-y-2 text-sm">
             <div className="flex justify-between"><dt className="text-ink-300">Adesão única</dt><dd className="font-semibold">{fmtBRL(t.adhesion)}</dd></div>
             <div className="flex justify-between"><dt className="text-ink-300">1ª mensalidade</dt><dd className="font-semibold text-emerald-300">Grátis</dd></div>
             <div className="flex justify-between"><dt className="text-ink-300">Prazo</dt><dd className="font-semibold">{term} meses</dd></div>
-            <div className="flex justify-between border-t border-white/5 pt-2"><dt className="text-ink-300">Total do contrato</dt><dd className="font-semibold">{fmtBRL(t.contractTotal)}</dd></div>
+            {t.lines.some((l: any) => l.discountNames?.length) && <div className="flex justify-between"><dt className="text-ink-300">Desconto aplicado</dt><dd className="font-semibold text-emerald-300">{[...new Set(t.lines.flatMap((l: any) => l.discountNames ?? []))].join(', ')}</dd></div>}
           </dl>
           <ul className="mt-5 space-y-2.5 text-sm">
             {benefits.map((b) => (
@@ -47,7 +47,7 @@ function PlanCard({ t, term, selected, highlight, canContract, onContract, benef
             ))}
           </ul>
           {t.lines.some((l) => l.premiumFallback) && <p className="mt-3 text-xs text-ink-400">Guincho não disponível para algumas categorias da frota; nelas aplica-se o Essencial.</p>}
-          {canContract && <Button className="mt-6 w-full" size="lg" variant={highlight ? 'gold' : 'outline'} loading={busy} onClick={onContract}>Quero contratar</Button>}
+          {canContract && <Button className="mt-6 w-full" size="lg" variant={highlight ? 'gold' : 'outline'} loading={busy} onClick={onContract} icon={<ArrowRight className="size-4" />}>Contratar serviço</Button>}
         </>
       )}
     </motion.div>
@@ -94,7 +94,8 @@ export default function ProposalPage() {
   const q = p.quote; const pr = p.pricing; const stage = q.stage;
   const corp = q.customer_type !== 'pf';
   const totalVehicles = items.reduce((s, i) => s + i.quantity, 0);
-  const canContract = !DEMO && stage === 'proposal' && !q.has_custom_items;
+  // Em demonstração o botão aparece, mas a contratação é bloqueada (aviso + servidor responde 403).
+  const canContract = stage === 'proposal' && !q.has_custom_items;
   const premiumAvail = pr.tiers.premium.available;
   const benefitsFor = (t: 'essencial' | 'premium') => p.benefits.filter((b) => b.scope === t);
   const msg = `Olá! Tenho a proposta ${q.code} da Rastrek Oeste e gostaria de falar com a equipe.`;
@@ -236,10 +237,12 @@ export default function ProposalPage() {
             {needsVerify && <VerifyGate token={token} onVerified={() => location.reload()} />}
             {!needsVerify && stage === 'contract_data' && <ContractDataForm p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'awaiting_template' && <Notice tone="info" title="Contrato em preparação">Recebemos seus dados. O contrato está sendo preparado pela nossa equipe e ficará disponível neste link para aceite. Avisaremos pelo WhatsApp.</Notice>}
+            {!needsVerify && stage === 'contract_accept' && <PreContractSummary p={p} />}
             {!needsVerify && stage === 'contract_accept' && p.sensitive?.contract && <ContractAccept p={p} token={token} verify={verify} onDone={load} onPdf={contractPdf} />}
             {!needsVerify && stage === 'payment' && <PixPayment p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'payment_review' && <Notice tone="info" title="Comprovante em conferência"><span className="flex items-center gap-2"><Clock className="size-4" /> Estamos conferindo a entrada do valor em nossa conta. Você será avisado assim que for confirmado.</span></Notice>}
             {!needsVerify && (stage === 'installation' || stage === 'active') && <InstallationStatus p={p} />}
+            {!needsVerify && stage === 'installation' && <VehicleRegistration p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'active' && <p className="flex items-center justify-center gap-2 text-sm text-gold-300"><PartyPopper className="size-4" /> Obrigado por escolher a {p.company.name}!</p>}
             {!needsVerify && p.sensitive?.contract?.status === 'accepted' && <Button variant="outline" onClick={contractPdf} icon={<Download className="size-4" />}>Baixar cópia do contrato</Button>}
             {stage === 'lost' && <Notice tone="warn" title="Proposta encerrada">Fale com a nossa equipe para uma nova proposta.</Notice>}

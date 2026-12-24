@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { pgSupabase } from './helpers/pgSupabase';
 import { __setDb } from '../netlify/functions/_lib/core';
 import handler from '../netlify/functions/api';
+import { deliverOutbox } from '../netlify/functions/_lib/email';
 
 const URL_DB = process.env.E2E_DATABASE_URL;
 // A jornada completa exige contratação liberada; o bloqueio padrão (demonstração) é testado à parte.
@@ -152,7 +153,7 @@ d('jornada completa do cliente', () => {
 
   it('dados do contrato exigem verificação de identidade e validações', async () => {
     const vehicles = async () => { const p = await call(`proposal/${token}`); return p.json.items.map((i: any) => ({ quote_item_id: i.id, plate: 'ABC1D23', year: '2020', color: 'Prata' })); };
-    const person = { name: 'Maria da Silva', document: '52998224725', email: 'maria@exemplo.com', phone: '77988881234', address_zip: '47520000', address_street: 'Rua A', address_number: '10', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
+    const person = { name: 'Maria da Silva', birth_date: '1985-04-12', gender: 'feminino', document: '52998224725', email: 'maria@exemplo.com', phone: '77988881234', address_zip: '47520000', address_street: 'Rua A', address_number: '10', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', person, vehicles: await vehicles() } })).status).toBe(403);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '0000', person, vehicles: await vehicles() } })).status).toBe(403);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person: { ...person, document: '11111111111' }, vehicles: await vehicles() } })).status).toBe(422);
@@ -230,6 +231,87 @@ d('jornada completa do cliente', () => {
     expect((await call(`proposal/${r.json.token}`)).status).toBe(410);
   });
 
+  it('jornada sem veículos no cadastro: ficha individual após o pagamento, instalação parcial e cobranças no dia 30', async () => {
+    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Ana Ficticia', whatsapp: '77911112222', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: carro, quantity: 2 }] } });
+    const tk = r.json.token; const V = '2222';
+    expect((await call(`proposal/${tk}`, { body: { action: "request_contract", tier: "essencial" } })).status).toBe(200);
+    const person = { name: 'Ana Ficticia', birth_date: '1990-01-20', document: '11144477735', email: 'ana@exemplo.com', phone: '77911112222', address_zip: '47520000', address_street: 'Rua B', address_number: '20', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 28, person } })).status).toBe(422); // 28 não é dia permitido
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, person: { ...person, birth_date: '2015-01-01' } } })).status).toBe(422); // menor de idade
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, person } })).status).toBe(200);
+    const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
+    expect((await sb.pool.query(`select count(*)::int n from vehicles where quote_id=$1 and status='pending_data'`, [qid])).rows[0].n).toBe(2);
+    // veículos só depois do pagamento
+    const vids = (await sb.pool.query(`select id from vehicles where quote_id=$1 order by created_at, id`, [qid])).rows.map((x: any) => x.id);
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_vehicle', verify: V, vehicle_id: vids[0], vehicle: { plate: 'ABC1D23' } } })).status).toBe(409);
+    const c = (await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract;
+    expect((await call(`proposal/${tk}`, { body: { action: 'accept_contract', verify: V, agree: true, name: 'Ana Ficticia', document: '11144477735', sha256: c.body_sha256 } })).status).toBe(200);
+    const u = await call(`proposal/${tk}`, { body: { action: 'proof_upload_url', verify: V, mime: 'application/pdf', size: 1000 } });
+    sb.files.set(u.json.path, Buffer.from('%PDF-1.4 comprovante ficticio ana'));
+    expect((await call(`proposal/${tk}`, { body: { action: 'proof_confirm', verify: V, path: u.json.path } })).status).toBe(200);
+    const pay = (await sb.pool.query(`select id from payments where quote_id=$1 and kind='adhesion'`, [qid])).rows[0].id;
+    await asUser(FIN, `select public.staff_review_payment($1,'approved',true,'Extrato conferido')`, [pay]);
+    // e-mail ao cliente entra na fila (envio real só com provedor configurado)
+    expect((await sb.pool.query(`select count(*)::int n from email_outbox where quote_id=$1 and to_email='ana@exemplo.com' and subject like 'Pagamento confirmado%'`, [qid])).rows[0].n).toBe(1);
+    // ficha do veículo: validações, duplicidade e documentos privados
+    const sv = (id: string, vehicle: any) => call(`proposal/${tk}`, { body: { action: 'submit_vehicle', verify: V, vehicle_id: id, vehicle } });
+    const base = { brand_name: 'Volkswagen', model_name: 'Voyage', year: 2020, color: 'Prata' };
+    expect((await sv(vids[0], base)).status).toBe(422); // sem placa e sem justificativa
+    expect((await sv(vids[0], { ...base, plate: 'rtk4e56', nickname: 'Carro da Ana' })).status).toBe(200);
+    expect((await sv(vids[1], { ...base, plate: 'RTK4E56' })).status).toBe(409); // placa duplicada
+    expect((await sv(vids[1], { ...base, plate_missing_reason: 'Veículo 0 km, placa em emissão', chassis: '123' })).status).toBe(422); // chassi inválido
+    const ok2 = await sv(vids[1], { ...base, plate_missing_reason: 'Veículo 0 km, placa em emissão', chassis: '9BWZZZ377VT004251' });
+    expect([ok2.status, ok2.json.pending]).toEqual([200, 0]);
+    expect((await call(`proposal/${tk}`, { body: { action: 'vehicle_doc_upload_url', verify: V, vehicle_id: vids[0], kind: 'crlv', mime: 'application/pdf', size: 11 * 1024 * 1024 } })).status).toBe(422);
+    const du = await call(`proposal/${tk}`, { body: { action: 'vehicle_doc_upload_url', verify: V, vehicle_id: vids[0], kind: 'crlv', mime: 'application/pdf', size: 2000 } });
+    sb.files.set(du.json.path, Buffer.from('%PDF-1.4 crlv ficticio'));
+    expect((await call(`proposal/${tk}`, { body: { action: 'vehicle_doc_confirm', verify: V, vehicle_id: vids[0], kind: 'crlv', path: du.json.path } })).status).toBe(200);
+    expect((await sb.pool.query(`select doc_paths->>'crlv' p from vehicles where id=$1`, [vids[0]])).rows[0].p).toBe(du.json.path);
+    // instalação parcial (veículo 1), depois conclusão com o veículo 2
+    await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[0], JSON.stringify({ imei: '358000000000101', iccid: '8955000000000000101', operator: 'Vivo', odometer_start: 12000 })]);
+    expect((await sb.pool.query(`select status, odometer_start from vehicles where id=$1`, [vids[0]])).rows[0]).toEqual({ status: 'active', odometer_start: 12000 });
+    await expect(asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[1], JSON.stringify({ imei: '358000000000101' })])).rejects.toThrow(); // IMEI repetido
+    await asUser(OWNER, `select public.staff_complete_installation($1, $2::jsonb, 'ok')`, [qid, JSON.stringify([{ id: vids[1], imei: '358000000000102' }])]);
+    const due = (await sb.pool.query(`select installment, to_char(due_date,'YYYY-MM-DD') d, amount_cents::int a, status from payments where quote_id=$1 and kind='monthly' order by installment`, [qid])).rows;
+    const today = (await sb.pool.query(`select to_char(current_date,'YYYY-MM-DD') d`)).rows[0].d;
+    const { billingSchedule } = await import('../src/shared/billing');
+    const exp = billingSchedule(today, 30, 12, 4990 * 2);
+    expect(due.map((x: any) => [x.installment, x.d, x.a])).toEqual(exp.map((x) => [x.installment, x.due_date, x.amount]));
+    expect(due[0].status).toBe('waived');
+  });
+
+  it('frota grande (≥ 10) exige aprovação comercial com estoque disponível antes do contrato', async () => {
+    const r = await call('quotes', { body: { customer_type: 'frota', contact_name: 'Gestor Ficticio', company_name: 'Transportes Ficticios', whatsapp: '77933334444', city: 'Ibotirama', term: 24, consent: true, items: [{ category_id: carro, quantity: 12 }] } });
+    expect((await call(`proposal/${r.json.token}`, { body: { action: 'request_contract', tier: 'essencial' } })).status).toBe(409);
+    const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
+    await expect(asUser(OWNER, `select public.staff_approve_fleet($1)`, [qid])).rejects.toThrow(/Equipamentos insuficientes/);
+    for (let i = 0; i < 12; i++) await asUser(OWNER, `insert into equipment_stock(tenant_id, kind, identifier) select id, 'tracker', $1 from tenants where slug='rastrek-oeste'`, [`3590000000${String(10000 + i)}`]);
+    await asUser(OWNER, `select public.staff_approve_fleet($1)`, [qid]);
+    expect((await call(`proposal/${r.json.token}`, { body: { action: 'request_contract', tier: 'essencial' } })).status).toBe(200);
+    expect((await sb.pool.query(`select count(*)::int n from quote_events where quote_id=$1 and type='fleet_approved'`, [qid])).rows[0].n).toBe(1);
+  });
+
+  it('fila de e-mails: sem provedor fica registrada; com provedor envia; falha é registrada para reenvio', async () => {
+    const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
+    await sb.pool.query(`insert into email_outbox(tenant_id,to_email,subject,body) values ($1,'x@exemplo.com','T1','corpo'),($1,'y@exemplo.com','T2','corpo')`, [tid]);
+    delete process.env.RESEND_API_KEY;
+    const a = await deliverOutbox(tid);
+    expect(a.sent).toBe(0); expect(a.not_configured).toBeGreaterThanOrEqual(2);
+    expect((await sb.pool.query(`select count(*)::int n from email_outbox where status='not_configured' and last_error is not null`)).rows[0].n).toBeGreaterThanOrEqual(2);
+    process.env.RESEND_API_KEY = 'teste'; process.env.EMAIL_FROM = 'naoresponda@exemplo.com';
+    const calls: string[] = [];
+    const ok = await deliverOutbox(tid, (async (_u: any, init: any) => { const b = JSON.parse(init.body); calls.push(b.to[0]); return new Response('{}', { status: b.to[0] === 'y@exemplo.com' ? 500 : 200 }); }) as any);
+    expect(ok.failed).toBe(1); expect(ok.sent).toBe(calls.length - 1);
+    const y = (await sb.pool.query(`select status, attempts, last_error from email_outbox where to_email='y@exemplo.com'`)).rows[0];
+    expect(y).toMatchObject({ status: 'failed', attempts: 1, last_error: 'HTTP 500' });
+    const again = await deliverOutbox(tid, (async () => new Response('{}', { status: 200 })) as any);
+    expect(again.sent).toBe(1);
+    expect((await sb.pool.query(`select count(*)::int n from email_outbox where status <> 'sent'`)).rows[0].n).toBe(0);
+    delete process.env.RESEND_API_KEY; delete process.env.EMAIL_FROM;
+    // Rota administrativa exige autenticação.
+    const r = await handler(new Request('http://x/api/admin/emails/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenant_id: tid }) }), {} as any);
+    expect(r.status).toBe(401);
+  });
   it('rate limit por IP na geração de orçamentos', async () => {
     let last = 0;
     for (let i = 0; i < 14; i++) last = (await call('quotes', { ip: '9.9.9.9', body: { customer_type: 'pf', contact_name: 'Spam Teste', whatsapp: `7795555${String(1000 + i)}`, city: 'X', term: 12, consent: true, items: [{ category_id: carro, quantity: 1 }] } })).status;

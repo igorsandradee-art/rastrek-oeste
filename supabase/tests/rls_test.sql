@@ -46,12 +46,20 @@ values ('00000000-0000-0000-0000-0000000000f1', :'ta', '00000000-0000-0000-0000-
 update public.quotes set payment_status = 'proof_received' where id = '00000000-0000-0000-0000-0000000000d1';
 
 -- ===== ANÔNIMO =====
+-- Operação (tickets, estoque, e-mails)
+insert into public.tickets(tenant_id, title, created_by) values ((select id from public.tenants where slug='rastrek-oeste'), 'Teste de suporte', null);
+insert into public.equipment_stock(tenant_id, kind, identifier) values ((select id from public.tenants where slug='rastrek-oeste'), 'tracker', '359000000000001');
+insert into public.email_outbox(tenant_id, to_email, subject, body) values ((select id from public.tenants where slug='rastrek-oeste'), 'cliente@exemplo.com', 'Assunto', 'Corpo');
+select test.expect_count($$select * from public.tickets where protocol ~ '^TK[0-9]{8}$'$$, 1, 'ticket recebe protocolo automático');
 set role anon;
 select test.expect_error('select * from public.quotes', 'anon não lê orçamentos');
 select test.expect_error('select * from public.tenant_costs', 'anon não lê custos');
 select test.expect_error('select * from public.price_rules', 'anon não lê tabela de preços diretamente');
 select test.expect_error('select * from public.volume_price_tiers', 'anon não lê faixas por quantidade');
 select test.expect_error('select public.rate_limit_hit(''x'',1,1)', 'anon não usa rate_limit');
+select test.expect_error('select * from public.tickets', 'anon não lê tickets');
+select test.expect_error('select * from public.equipment_stock', 'anon não lê estoque');
+select test.expect_error('select * from public.email_outbox', 'anon não lê e-mails');
 reset role;
 
 -- ===== OWNER B (outro tenant) =====
@@ -66,6 +74,10 @@ select test.expect_error($$insert into public.tenant_members(tenant_id,user_id,r
 update public.price_rules set monthly_cents = 1 where true;
 update public.volume_price_tiers set monthly_cents = 1 where true;
 select test.expect_count('select * from public.volume_price_tiers', 0, 'owner B não vê faixas do tenant A');
+select test.expect_count('select * from public.tickets', 0, 'owner B não vê tickets do tenant A');
+select test.expect_count('select * from public.equipment_stock', 0, 'owner B não vê estoque do tenant A');
+select test.expect_count('select * from public.email_outbox', 0, 'owner B não vê e-mails do tenant A');
+update public.tickets set status = 'fechado' where true;
 reset role;
 select test.expect_count('select * from public.volume_price_tiers where monthly_cents = 1', 0, 'update cross-tenant em faixas não teve efeito');
 select test.expect_count('select * from public.price_rules where monthly_cents = 1', 0, 'update cross-tenant em preços não teve efeito');
@@ -83,6 +95,11 @@ select test.expect_error($$update public.quotes set monthly_total_cents = 100 wh
 select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,null)$$, 'comercial não aprova pagamento');
 update public.price_rules set monthly_cents = 2 where true;
 select test.expect_error($$select public.staff_approve_template((select id from public.contract_templates limit 1))$$, 'comercial não aprova contrato');
+select test.expect_count($$select * from public.tickets where status = 'aberto'$$, 1, 'comercial vê tickets; update cross-tenant não teve efeito');
+update public.email_outbox set status = 'cancelled' where true;
+select test.expect_count($$select * from public.email_outbox where status = 'cancelled'$$, 0, 'comercial não altera fila de e-mails');
+update public.tickets set status = 'em_andamento' where true;
+select test.expect_count($$select * from public.ticket_events where message like 'Status: aberto%'$$, 1, 'mudança de status gera histórico do ticket');
 reset role;
 select test.expect_count('select * from public.price_rules where monthly_cents = 2', 0, 'comercial não altera preços');
 
@@ -93,6 +110,10 @@ select test.expect_error($$select public.staff_review_payment('00000000-0000-000
 select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','rejected',false,'')$$, 'rejeição exige motivo');
 select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','approved',true,'Conferido no extrato');
 select test.expect_error($$select public.staff_review_payment('00000000-0000-0000-0000-0000000000f1','rejected',false,'x')$$, 'pagamento aprovado é imutável');
+select test.expect_error($$update public.payments set status = 'approved' where id = '00000000-0000-0000-0000-0000000000f1'$$, 'financeiro não aprova pagamento por edição direta');
+select test.expect_error($$update public.payments set amount_cents = 1 where id = '00000000-0000-0000-0000-0000000000f1'$$, 'financeiro não altera valor por edição direta');
+update public.payments set notes = 'Cobrança enviada', method = 'pix' where id = '00000000-0000-0000-0000-0000000000f1';
+select test.expect_count($$select * from public.payments where notes = 'Cobrança enviada'$$, 1, 'financeiro registra observação/método da cobrança');
 reset role;
 select test.expect_count($$select * from public.installations where quote_id = '00000000-0000-0000-0000-0000000000d1' and status = 'to_schedule'$$, 1, 'aprovação libera instalação');
 select test.expect_count($$select * from public.quotes where id = '00000000-0000-0000-0000-0000000000d1' and payment_status = 'approved' and installation_status = 'to_schedule'$$, 1, 'status do orçamento atualizado');
@@ -102,6 +123,10 @@ set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-000
 select test.expect_count('select * from public.installations', 0, 'instalador não vê instalação não atribuída');
 select test.expect_count('select * from public.customers', 0, 'instalador não vê cadastro de clientes');
 select test.expect_error($$select public.staff_schedule_installation('00000000-0000-0000-0000-0000000000d1', current_date, '09:00', '00000000-0000-0000-0000-0000000000a4', null, null)$$, 'instalador não agenda');
+select test.expect_count('select * from public.equipment_stock', 1, 'instalador vê estoque');
+select test.expect_count('select * from public.tickets', 0, 'instalador não vê tickets não atribuídos');
+delete from public.equipment_stock;
+select test.expect_count('select * from public.equipment_stock', 1, 'instalador não exclui estoque');
 reset role;
 set role authenticated; set request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a2';
 select public.staff_schedule_installation('00000000-0000-0000-0000-0000000000d1', current_date, '09:00', '00000000-0000-0000-0000-0000000000a4', null, 'Levar chicote');
