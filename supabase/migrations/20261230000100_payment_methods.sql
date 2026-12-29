@@ -13,6 +13,14 @@ alter table public.tenants add constraint tenants_real_not_demo check (not (is_d
 alter table public.tenant_settings add column if not exists payment_settings jsonb not null default
   '{"preferred":"cartao","methods":{"cartao":{"enabled":true,"fee_bp":0,"fee_fixed_cents":0},"boleto":{"enabled":true,"fee_bp":0,"fee_fixed_cents":0},"pix":{"enabled":true,"fee_bp":0,"fee_fixed_cents":0}},"rules":[{"method":"boleto","category_id":null,"tier":null,"kind":"fixed","value":500}],"rules_approved":false,"retry":{"max_attempts":3,"interval_days":3},"boleto_days_before":5,"gateway":"none"}'::jsonb;
 
+-- 2b) Aprovação do proprietário (29/12/2026): diferença de R$ 5,00 por veículo no boleto aprovada para a Rastrek Oeste.
+--     Só marca como aprovada se a regra ainda for exatamente a proposta (+500 centavos fixos no boleto); não altera outras regras.
+update public.tenant_settings s set payment_settings = jsonb_set(s.payment_settings, '{rules_approved}', 'true'::jsonb)
+  from public.tenants t
+ where t.id = s.tenant_id and t.slug = 'rastrek-oeste'
+   and s.payment_settings->'rules' = '[{"kind":"fixed","tier":null,"value":500,"method":"boleto","category_id":null}]'::jsonb
+   and coalesce((s.payment_settings->>'rules_approved')::boolean, false) = false;
+
 -- 3) Forma escolhida na contratação.
 alter table public.quotes add column if not exists payment_method text check (payment_method in ('cartao','boleto','pix'));
 

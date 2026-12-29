@@ -161,7 +161,7 @@ Observação, já existente antes desta auditoria e de baixa gravidade: "agendar
 
 ## 7. Cenários comerciais (mesmo cálculo do simulador, tabela real copiada para a empresa de demonstração)
 
-Valores por mês. Boleto = cartão/PIX + R$ 5,00 por veículo (regra ainda **não aprovada** pelo dono).
+Valores por mês. Boleto = cartão/PIX + R$ 5,00 por veículo (regra **aprovada pelo dono em 29/12/2026**).
 
 | Cenário | Prazo | Essencial: adesão · cartão/PIX · boleto | Premium: adesão · cartão/PIX · boleto |
 |---|---|---|---|
@@ -253,7 +253,7 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 1. **Migração `20261230000100` não aplicada em produção.** Precisa da sua autorização, junto com a publicação.
 2. **Netlify bloqueado:** nada publicado.
 3. **Contrato V3:** precisa de revisão jurídica e do campo de forma de pagamento no modelo oficial. Até lá, entra o anexo automático.
-4. **Regra de +R$ 5,00 no boleto:** aguarda sua aprovação (`rules_approved: false`).
+4. **Regra de +R$ 5,00 no boleto:** aprovada pelo dono em 29/12/2026. Fica registrada na migração `20261230000100` e passa a valer em produção quando a migração for aplicada.
 5. **Login da equipe:** em produção, o painel continua só para o dono até você autorizar (`VITE_STAFF_LOGIN`).
 6. **Banco Efí:** taxas em R$ 0 e cobranças reais desligadas até a integração.
 7. **Atualizar react-router** (alerta de segurança): fazer com teste completo.
