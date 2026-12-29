@@ -16,7 +16,8 @@ import { useAdmin } from '../ctx';
 
 const STEPS = ['Cliente', 'Veículos', 'Planos e prazo', 'Vencimento', 'Orçamento e contrato', 'Pagamento', 'Instalação'];
 type Person = Record<string, string>;
-type Item = { category_id: string; quantity: number; premium: number };
+const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1980 }, (_, i) => new Date().getFullYear() + 1 - i);
+type Item = { category_id: string; quantity: number; premium: number; year?: number | null };
 interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string }
 const EMPTY: Person = { name: '', trade_name: '', document: '', responsible_name: '', responsible_document: '', birth_date: '', email: '', phone: '', address_zip: '', address_street: '', address_number: '', address_complement: '', address_district: '', address_city: '', address_state: 'BA' };
 const company = (name: string): Company => ({ name, slogan: null, about: null, whatsapp: null, email: null, phone: null, city: null, state: null, instagram: null, website: null, logo_url: null, logo_light_url: null });
@@ -84,10 +85,10 @@ export default function NewClient() {
   const loadPrices = async (term = d.term) => {
     if (!items.length) return;
     setBusy('prices');
-    try { setPrices(await api('admin/preview', { auth: true, body: { tenant_id: tenant!.id, items: items.map(({ category_id, quantity }) => ({ category_id, quantity })), term } })); }
+    try { setPrices(await api('admin/preview', { auth: true, body: { tenant_id: tenant!.id, items: items.map(({ category_id, quantity, year }) => ({ category_id, quantity, year })), term } })); }
     catch (e: any) { toast('error', e.message); } finally { setBusy(null); }
   };
-  useEffect(() => { if (d.step === 2 && !q) void loadPrices(); }, [d.step, d.term, JSON.stringify(items.map((i) => [i.category_id, i.quantity]))]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (d.step === 2 && !q) void loadPrices(); }, [d.step, d.term, JSON.stringify(items.map((i) => [i.category_id, i.quantity, i.year]))]); // eslint-disable-line react-hooks/exhaustive-deps
   const mixed = useMemo(() => {
     const r = prices?.result; if (!r) return null;
     return composeTier(r.tiers.essencial, r.tiers.premium, normalizeSelection(r.tiers.essencial, r.tiers.premium, sel, 'essencial'), d.term);
@@ -110,6 +111,7 @@ export default function NewClient() {
   const next = () => {
     if (d.step === 0 && !validPerson()) return;
     if (d.step === 1 && !items.length) return toast('error', 'Adicione pelo menos um veículo.');
+    if (d.step === 1 && items.some((i) => !i.year)) return toast('error', 'Informe o ano de cada linha de veículos (veículos mais novos têm acréscimo na mensalidade).');
     if (d.step === 2 && (!mixed || !mixed.available)) return toast('error', 'Plano indisponível para essa combinação. Ajuste os veículos ou o prazo.');
     if (d.step === 3 && !d.due) return toast('error', 'Escolha o dia de vencimento.');
     set({ step: d.step + 1 });
@@ -135,7 +137,7 @@ export default function NewClient() {
     try {
       const body = { tenant_id: tenant!.id, customer_type: d.pt, contact_name: pj ? p.responsible_name : p.name, company_name: pj ? p.name : undefined, trade_name: pj ? p.trade_name || undefined : undefined,
         responsible_name: pj ? p.responsible_name : undefined, document: onlyDigits(p.document), whatsapp: onlyDigits(p.phone), email: p.email, city: p.address_city, term: d.term,
-        items: items.map(({ category_id, quantity }) => ({ category_id, quantity })), selection: sel };
+        items: items.map(({ category_id, quantity, year }) => ({ category_id, quantity, year: year ?? undefined })), selection: sel };
       const r = await api<{ token: string; id: string; code: string }>('admin/quote', { auth: true, body });
       id = r.id; setLink(`${location.origin}/p/${r.token}`);
       set({ quoteId: r.id }); setParams({ q: r.id });
@@ -207,15 +209,17 @@ export default function NewClient() {
         {d.step === 1 && (
           <div className="space-y-3">
             {d.items.map((it, i) => (
-              <div key={i} className="grid grid-cols-[1fr_96px_40px] items-end gap-2">
+              <div key={i} className="grid grid-cols-[1fr_88px_80px_40px] items-end gap-2">
                 <Field label={i === 0 ? 'Categoria' : undefined}><Select value={it.category_id} onChange={(e) => set({ items: d.items.map((x, k) => (k === i ? { ...x, category_id: e.target.value, premium: 0 } : x)) })}>
                   <option value="">Escolha…</option>{cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
                 <Field label={i === 0 ? 'Quantidade' : undefined}><Input type="number" min={1} value={it.quantity} onChange={(e) => set({ items: d.items.map((x, k) => (k === i ? { ...x, quantity: Math.max(1, Math.trunc(Number(e.target.value) || 1)), premium: Math.min(x.premium, Math.max(1, Math.trunc(Number(e.target.value) || 1))) } : x)) })} /></Field>
+                <Field label={i === 0 ? 'Ano' : undefined}><Select value={it.year ?? ''} onChange={(e) => set({ items: d.items.map((x, k) => (k === i ? { ...x, year: e.target.value ? Number(e.target.value) : null } : x)) })}>
+                  <option value="">—</option>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</Select></Field>
                 <button type="button" aria-label="Remover" className="mb-1 grid h-11 place-items-center rounded-xl text-ink-400 hover:bg-white/5 hover:text-white" onClick={() => set({ items: d.items.length > 1 ? d.items.filter((_, k) => k !== i) : d.items })}><Trash2 className="size-4" /></button>
               </div>
             ))}
             <Button variant="dark" size="sm" onClick={() => set({ items: [...d.items, { category_id: '', quantity: 1, premium: 0 }] })} icon={<Plus className="size-4" />}>Adicionar veículo</Button>
-            <p className="text-xs text-ink-400">Placa, modelo e cor de cada veículo são informados depois do pagamento, na ficha do veículo. Frotas grandes: use "Importar frota" em Veículos.</p>
+            <p className="text-xs text-ink-400">Veículos com até 5 anos de uso têm acréscimo na mensalidade; para frota com anos diferentes, use uma linha por ano. Placa, modelo e cor de cada veículo são informados depois do pagamento, na ficha do veículo. Frotas grandes: use "Importar frota" em Veículos.</p>
           </div>
         )}
         {d.step === 2 && (

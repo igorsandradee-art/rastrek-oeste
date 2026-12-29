@@ -55,9 +55,12 @@ export interface PricingConfig {
   /** Margem ≥ saudável: automática; entre mínima e saudável: aprovação administrativa; abaixo da mínima: bloqueada. */
   marginHealthyBp?: number;
   marginMinBp?: number;
+  /** Acréscimo mensal por idade do veículo (anos de uso = ano atual − ano do veículo). Vale para Essencial e Premium. */
+  ageSurcharges?: AgeSurcharge[];
 }
+export interface AgeSurcharge { max_age: number; monthly_cents: number }
 export type MarginStatus = 'healthy' | 'approval' | 'blocked';
-export interface QuoteItemInput { key: string; category_id: string; quantity: number }
+export interface QuoteItemInput { key: string; category_id: string; quantity: number; year?: number | null }
 export interface ManualOverride { key: string; tier: Tier; adhesion_cents?: number; monthly_cents?: number }
 export interface QuoteInput {
   items: QuoteItemInput[]; channel: Channel; term: number;
@@ -74,6 +77,8 @@ export interface Line {
   key: string; category_id: string; category_name: string; quantity: number; appliedTier: Tier;
   premiumFallback: boolean;
   unitAdhesion: number; unitMonthly: number; unitConvAdhesion: number; unitConvMonthly: number;
+  /** Acréscimo mensal unitário por ano do veículo (já incluído em unitMonthly). */
+  ageSurcharge?: number;
   discountBp: number; discountNames: string[];
   adhesion: number; monthly: number; convAdhesion: number; convMonthly: number;
   internal: LineInternal;
@@ -220,6 +225,14 @@ export function resolveUnitPrice(cfg: PricingConfig, category_id: string, tier: 
   return { p: cur.p, conv: cur.conv, manual };
 }
 
+/** Acréscimo mensal pela idade do veículo: a faixa de menor idade máxima que o atende. Sem ano informado, sem acréscimo. */
+export function ageSurchargeFor(cfg: Pick<PricingConfig, 'ageSurcharges'>, year: number | null | undefined, now = new Date()) {
+  if (!year || !cfg.ageSurcharges?.length) return 0;
+  const age = Math.max(0, now.getFullYear() - year);
+  const hit = [...cfg.ageSurcharges].filter((a) => a.monthly_cents > 0).sort((a, b) => a.max_age - b.max_age).find((a) => age <= a.max_age);
+  return hit ? Math.round(hit.monthly_cents) : 0;
+}
+
 export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
   const now = input.now ?? new Date();
   const term = input.term;
@@ -250,7 +263,10 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
       const res = resolveUnitPrice(cfg, it.category_id, appliedTier, input.channel, termX, catQty.get(it.category_id) ?? it.quantity);
       if (!res) { reason = reason ?? 'no_price'; continue; }
       if (res.manual) reason = reason ?? 'fleet_custom';
-      const { p, conv } = res;
+      // Veículo mais novo: acréscimo fixo na mensalidade (antes dos descontos), igual nos dois planos.
+      const age = ageSurchargeFor(cfg, it.year, now);
+      const p = age ? { ...res.p, monthly_cents: res.p.monthly_cents + age } : res.p;
+      const conv = age ? { ...res.conv, monthly_cents: res.conv.monthly_cents + age } : res.conv;
       const d = pickDiscounts(cfg, autoVehicles, it.category_id, input.channel, termX, now);
       const manualBp = Math.min(cfg.maxDiscountBp, Math.max(0, input.manualDiscountBp ?? 0));
       const mBp = Math.min(cfg.maxDiscountBp, d.monthlyBp + manualBp);
@@ -263,7 +279,7 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
       lines.push({
         key: it.key, category_id: it.category_id, category_name: cat.name, quantity: it.quantity, appliedTier,
         premiumFallback: tier === 'premium' && appliedTier !== 'premium',
-        unitAdhesion, unitMonthly, unitConvAdhesion: conv.adhesion_cents, unitConvMonthly: conv.monthly_cents,
+        unitAdhesion, unitMonthly, unitConvAdhesion: conv.adhesion_cents, unitConvMonthly: conv.monthly_cents, ageSurcharge: age,
         discountBp: mBp, discountNames: [...d.names, ...(manualBp ? ['Condição especial'] : []), ...(ov ? ['Proposta especial'] : [])],
         adhesion: unitAdhesion * it.quantity, monthly: unitMonthly * it.quantity,
         convAdhesion: conv.adhesion_cents * it.quantity, convMonthly: conv.monthly_cents * it.quantity,
@@ -321,7 +337,7 @@ export function toPublic(q: QuoteResult) {
       key: l.key, category_name: l.category_name, quantity: l.quantity, appliedTier: l.appliedTier, premiumFallback: l.premiumFallback,
       unitAdhesion: l.unitAdhesion, unitMonthly: l.unitMonthly, unitConvAdhesion: l.unitConvAdhesion, unitConvMonthly: l.unitConvMonthly,
       discountBp: l.discountBp, discountNames: l.discountNames, adhesion: l.adhesion, monthly: l.monthly, convAdhesion: l.convAdhesion, convMonthly: l.convMonthly,
-      ok: l.internal.ok,
+      ok: l.internal.ok, ageSurcharge: l.ageSurcharge ?? 0,
     })),
   });
   return {

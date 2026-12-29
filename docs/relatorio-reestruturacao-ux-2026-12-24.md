@@ -142,3 +142,29 @@ Nenhuma rolagem horizontal nas telas verificadas:
    - A cópia de demonstração (v4) existiu só na empresa isolada e foi arquivada.
    - Contratação e pagamentos reais continuam bloqueados.
    - Banco Efí e e-mail não foram integrados.
+
+## 6. Atualização de 29/12/2026
+
+**Correções visuais (commit d6271c4)**
+- Fotos reais das categorias no lugar dos desenhos: página institucional, apresentação, PDF e alternativa padrão de qualquer veículo sem foto de modelo.
+- Guincho do plano Premium trocado pela foto enviada pelo proprietário (`public/brand/guincho.webp`), com o veículo escolhido sobre a plataforma.
+- Cabeçalho do site sólido; o texto não aparece mais por trás ao rolar a página.
+
+**Acréscimo por ano do veículo** (autorizado pelo proprietário em 29/12/2026)
+- Valores, iguais em todas as categorias e nos planos Essencial e Premium:
+  - até 2 anos de uso: +R$ 10,00 por mês;
+  - de 3 a 5 anos: +R$ 5,00 por mês;
+  - acima de 5 anos: sem acréscimo.
+  - A adesão não muda.
+- O cálculo fica no motor de preço único, usado pelo site, pelo painel e pelo servidor. O acréscimo entra antes dos descontos e vale por linha de veículo.
+- **Simulador:** o ano passou a ser obrigatório, e o servidor recusa orçamento público sem ano.
+- **Assistente "Novo cliente":** pede o ano de cada linha de veículos.
+- **Proposta:** mostra "Inclui R$ X/mês por ser veículo com até 2 anos" (ou "de até 5 anos").
+- **Painel:** os valores podem ser alterados em Preços e custos › Custos; zero desliga o acréscimo.
+- Migração `20261229000100_age_surcharge.sql`, coluna `tenant_settings.age_surcharges`.
+- Testes: 122/122 e banco/RLS OK.
+
+**Pendente para publicar:** as chaves do Supabase e do Netlify desta sessão expiraram ("Invalid access token" / 401). A publicação deve seguir esta ordem:
+1. Aplicar a migração `20261229000100_age_surcharge.sql` no Supabase. Antes dela, o painel não consegue salvar os valores do acréscimo, e o servidor calcula sem acréscimo.
+2. Fazer o deploy no Netlify, se os créditos do mês tiverem renovado.
+3. Apagar as 2 propostas de teste "TESTE VISUAL Guincho" da empresa auditoria-teste.

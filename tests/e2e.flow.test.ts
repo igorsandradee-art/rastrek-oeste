@@ -52,8 +52,8 @@ d('jornada completa do cliente', () => {
     expect(kept.rows[0].n).toBe(5);
     const trator = (await sb.pool.query(`select c.id from vehicle_categories c join tenants t on t.id=c.tenant_id where t.slug='rastrek-oeste' and c.slug='trator'`)).rows[0].id;
     const base = { customer_type: 'pf', contact_name: 'Teste Pré', whatsapp: '77999990101', city: 'Ibotirama', consent: true, elapsed_ms: 9000, term: 12 };
-    expect((await call('quotes', { body: { ...base, partner_link: 'none', items: [{ category_id: trator, quantity: 1 }] }, ip: '10.9.0.1' })).status).toBe(422);
-    expect((await call('quotes', { body: { ...base, partner_link: 'xgs', items: [{ category_id: moto, quantity: 1 }] }, ip: '10.9.0.2' })).status).toBe(422);
+    expect((await call('quotes', { body: { ...base, partner_link: 'none', items: [{ category_id: trator, quantity: 1, year: 2015 }] }, ip: '10.9.0.1' })).status).toBe(422);
+    expect((await call('quotes', { body: { ...base, partner_link: 'xgs', items: [{ category_id: moto, quantity: 1, year: 2015 }] }, ip: '10.9.0.2' })).status).toBe(422);
     // reativação pelo painel (mesmo efeito do admin): o restante da jornada exercita XGS e categorias sob consulta
     await sb.pool.query(`update partners set active=true where slug='xgs'; update vehicle_categories set active=true where slug in ('trator','maquina-agricola','embarcacao','jet-ski','tag')`);
   });
@@ -79,6 +79,21 @@ d('jornada completa do cliente', () => {
     expect((await call('quotes', { body: { website: 'x' } })).status).toBe(400);
     const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'A', whatsapp: '1', city: '', items: [], consent: false } });
     expect(r.status).toBe(422);
+  });
+
+  it('ano do veículo: obrigatório no simulador e acréscimo de +R$ 10 (até 2 anos) e +R$ 5 (3 a 5 anos) nos dois planos', async () => {
+    const y = new Date().getFullYear();
+    const body = (items: any[], tel: string) => ({ customer_type: 'pf', contact_name: 'Teste Ano', whatsapp: tel, city: 'Ibotirama', partner_link: 'none', term: 24, consent: true, items });
+    const no = await call('quotes', { body: body([{ category_id: carro, quantity: 1 }], '(77) 98111-0001'), ip: '10.9.1.1' });
+    expect(no.status).toBe(422); expect(no.json.error).toMatch(/ano de cada veículo/);
+    const mk = async (year: number, tel: string, ip: string) => { const r = await call('quotes', { body: body([{ category_id: carro, quantity: 1, year }], tel), ip }); expect(r.status).toBe(200); return (await call(`proposal/${r.json.token}`)).json.pricing.tiers; };
+    const [novo, medio, velho] = [await mk(y - 1, '(77) 98111-0002', '10.9.1.2'), await mk(y - 4, '(77) 98111-0003', '10.9.1.3'), await mk(y - 8, '(77) 98111-0004', '10.9.1.4')];
+    for (const t of ['essencial', 'premium'] as const) {
+      expect(novo[t].monthly - velho[t].monthly).toBe(1000);
+      expect(medio[t].monthly - velho[t].monthly).toBe(500);
+      expect(novo[t].adhesion).toBe(velho[t].adhesion);
+      expect(novo[t].lines[0].ageSurcharge).toBe(1000);
+    }
   });
 
   it('gera orçamento XGS com código e link seguro', async () => {
@@ -121,7 +136,7 @@ d('jornada completa do cliente', () => {
   it('Marte Track/combo desativados não geram novas propostas', async () => {
     for (const partner_link of ['marte', 'combo']) {
       const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Teste Parceria', whatsapp: '(77) 98888-4321', city: 'Ibotirama', partner_link,
-        term: 24, consent: true, items: [{ category_id: carro, quantity: 1 }], website: '', elapsed_ms: 9000 } });
+        term: 24, consent: true, items: [{ category_id: carro, quantity: 1, year: 2015 }], website: '', elapsed_ms: 9000 } });
       expect(r.status).toBe(422);
     }
     expect(cfg.partners.map((p: any) => p.slug)).toEqual(['xgs']);
@@ -222,20 +237,20 @@ d('jornada completa do cliente', () => {
 
   it('categoria sem custo confirmado vai para orçamento personalizado', async () => {
     const trator = cfg.categories.find((c: any) => c.slug === 'trator').id;
-    const r = await call('quotes', { body: { customer_type: 'pj', contact_name: 'João Souza', company_name: 'Fazenda X', whatsapp: '77977776666', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: trator, quantity: 2 }] } });
+    const r = await call('quotes', { body: { customer_type: 'pj', contact_name: 'João Souza', company_name: 'Fazenda X', whatsapp: '77977776666', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: trator, quantity: 2, year: 2015 }] } });
     const p = await call(`proposal/${r.json.token}`);
     expect(p.json.quote.stage).toBe('custom');
     expect((await call(`proposal/${r.json.token}`, { body: { action: 'request_contract', tier: 'essencial' } })).status).toBe(409);
   });
 
   it('link expirado retorna 410', async () => {
-    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Teste Expira', whatsapp: '77966665555', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: carro, quantity: 1 }] } });
+    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Teste Expira', whatsapp: '77966665555', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: carro, quantity: 1, year: 2015 }] } });
     await sb.pool.query(`update quotes set link_expires_at = now() - interval '1 day' where code = $1`, [r.json.code]);
     expect((await call(`proposal/${r.json.token}`)).status).toBe(410);
   });
 
   it('jornada sem veículos no cadastro: ficha individual após o pagamento, instalação parcial e cobranças no dia 30', async () => {
-    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Ana Ficticia', whatsapp: '77911112222', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: carro, quantity: 2 }] } });
+    const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Ana Ficticia', whatsapp: '77911112222', city: 'Ibotirama', term: 12, consent: true, items: [{ category_id: carro, quantity: 2, year: 2015 }] } });
     const tk = r.json.token; const V = '2222';
     expect((await call(`proposal/${tk}`, { body: { action: "request_contract", tier: "essencial" } })).status).toBe(200);
     const person = { name: 'Ana Ficticia', birth_date: '1990-01-20', document: '11144477735', email: 'ana@exemplo.com', phone: '77911112222', address_zip: '47520000', address_street: 'Rua B', address_number: '20', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
@@ -291,7 +306,7 @@ d('jornada completa do cliente', () => {
   it('planos individuais: moto Essencial, carro Premium, SUV Premium e caminhão Essencial; troca de prazo preserva; contrato e cobrança por veículo', async () => {
     const id = (slug: string) => cfg.categories.find((c: any) => c.slug === slug).id;
     const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Bia Ficticia', whatsapp: '77933334444', city: 'Ibotirama', term: 24, consent: true,
-      items: [{ category_id: id('moto'), quantity: 1 }, { category_id: id('carro'), quantity: 1 }, { category_id: id('caminhonete-suv'), quantity: 1 }, { category_id: id('caminhao'), quantity: 1 }] } });
+      items: [{ category_id: id('moto'), quantity: 1, year: 2015 }, { category_id: id('carro'), quantity: 1, year: 2015 }, { category_id: id('caminhonete-suv'), quantity: 1, year: 2015 }, { category_id: id('caminhao'), quantity: 1, year: 2015 }] } });
     expect(r.status).toBe(200);
     const tk = r.json.token; const V = '4444';
     const g0 = (await call(`proposal/${tk}`)).json;
@@ -374,7 +389,7 @@ d('jornada completa do cliente', () => {
     // PJ, 24 meses, plano misto (moto Essencial + carro Premium)
     const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
     const r = await call('quotes', { body: { customer_type: 'pj', contact_name: 'Carla Ficticia', company_name: 'Transportes Ficticios', whatsapp: '77955556666', city: 'Ibotirama', term: 24, consent: true,
-      items: [{ category_id: await cat('moto'), quantity: 1 }, { category_id: await cat('carro'), quantity: 2 }] } });
+      items: [{ category_id: await cat('moto'), quantity: 1, year: 2015 }, { category_id: await cat('carro'), quantity: 2, year: 2015 }] } });
     const tk = r.json.token; const V = '6666';
     expect((await call(`proposal/${tk}`, { body: { action: 'request_contract', term: 24, selection: { i0: 0, i1: 1 } } })).status).toBe(200);
     const person = { name: 'Transportes Ficticios LTDA', trade_name: 'Transportes Ficticios', document: '11222333000181', responsible_name: 'Carla Ficticia', responsible_document: '52998224725',
@@ -416,7 +431,7 @@ d('jornada completa do cliente', () => {
     const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
     const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
     const r = await call('quotes', { body: { customer_type: 'pf', contact_name: 'Davi Ficticio', whatsapp: '77944443333', city: 'Ibotirama', term: 12, consent: true,
-      items: [{ category_id: await cat('carro'), quantity: 2 }, { category_id: await cat('moto'), quantity: 1 }] } });
+      items: [{ category_id: await cat('carro'), quantity: 2, year: 2015 }, { category_id: await cat('moto'), quantity: 1, year: 2015 }] } });
     const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
     const meta = { ip_hash: 'h', user_agent: 'teste' };
     // empresa real continua bloqueada mesmo se listada por engano como demonstração
@@ -466,7 +481,7 @@ d('jornada completa do cliente', () => {
   });
 
   it('frota grande (≥ 10) exige aprovação comercial com estoque disponível antes do contrato', async () => {
-    const r = await call('quotes', { body: { customer_type: 'frota', contact_name: 'Gestor Ficticio', company_name: 'Transportes Ficticios', whatsapp: '77933334444', city: 'Ibotirama', term: 24, consent: true, items: [{ category_id: carro, quantity: 12 }] } });
+    const r = await call('quotes', { body: { customer_type: 'frota', contact_name: 'Gestor Ficticio', company_name: 'Transportes Ficticios', whatsapp: '77933334444', city: 'Ibotirama', term: 24, consent: true, items: [{ category_id: carro, quantity: 12, year: 2015 }] } });
     expect((await call(`proposal/${r.json.token}`, { body: { action: 'request_contract', tier: 'essencial' } })).status).toBe(409);
     const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
     await expect(asUser(OWNER, `select public.staff_approve_fleet($1)`, [qid])).rejects.toThrow(/Equipamentos insuficientes/);
@@ -499,7 +514,7 @@ d('jornada completa do cliente', () => {
   });
   it('rate limit por IP na geração de orçamentos', async () => {
     let last = 0;
-    for (let i = 0; i < 14; i++) last = (await call('quotes', { ip: '9.9.9.9', body: { customer_type: 'pf', contact_name: 'Spam Teste', whatsapp: `7795555${String(1000 + i)}`, city: 'X', term: 12, consent: true, items: [{ category_id: carro, quantity: 1 }] } })).status;
+    for (let i = 0; i < 14; i++) last = (await call('quotes', { ip: '9.9.9.9', body: { customer_type: 'pf', contact_name: 'Spam Teste', whatsapp: `7795555${String(1000 + i)}`, city: 'X', term: 12, consent: true, items: [{ category_id: carro, quantity: 1, year: 2015 }] } })).status;
     expect(last).toBe(429);
   });
 });

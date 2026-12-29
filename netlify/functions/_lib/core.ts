@@ -86,6 +86,7 @@ export async function loadPricingConfig(tenantId: string): Promise<PricingConfig
     minMarginCents: Number(s.min_margin_cents), maxVehiclesAuto: s.max_vehicles_auto, allowedTerms: s.allowed_terms,
     volumeTiers: ((tiers.data ?? []) as any[]).map((v) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })),
     conventionalTerms: s.conventional_terms ?? undefined, marginHealthyBp: s.margin_healthy_bp ?? undefined, marginMinBp: s.margin_min_bp ?? undefined,
+    ageSurcharges: Array.isArray(s.age_surcharges) ? s.age_surcharges.map((a: any) => ({ max_age: Number(a.max_age), monthly_cents: Number(a.monthly_cents) })) : undefined,
   };
 }
 

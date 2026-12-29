@@ -32,6 +32,7 @@ function PlanRow({ item, idx, tt, count, onChange, editable }: { item: Proposal[
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{name}{qty > 1 && <span className="ml-1.5 text-gold-400">×{qty}</span>}</p>
           <p className="truncate text-xs text-ink-400">{item.category_name}{e && ` · Essencial ${fmtBRL(e.unitMonthly)}`}{pl && ` · Premium ${fmtBRL(pl.unitMonthly)}`}/mês por veículo</p>
+          {(e?.ageSurcharge ?? 0) > 0 && <p className="truncate text-[11px] text-ink-400">Inclui {fmtBRL(e!.ageSurcharge!)}/mês por ser veículo {item.year && new Date().getFullYear() - item.year <= 2 ? 'com até 2 anos' : 'de até 5 anos'}</p>}
         </div>
       </div>
       <div className="mt-3">

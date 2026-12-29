@@ -88,7 +88,7 @@ async function adminRoute(req: Request, path: string) {
   if (path === 'admin/preview') {
     const who = await staff(req, tenantId, ['owner', 'commercial', 'financial']);
     const cfg = await loadPricingConfig(tenantId);
-    const items = (Array.isArray(body.items) ? body.items : []).slice(0, 50).map((i: any, idx: number) => ({ key: `i${idx}`, category_id: str(i.category_id, 40), quantity: Math.max(1, Math.trunc(Number(i.quantity) || 1)) }));
+    const items = (Array.isArray(body.items) ? body.items : []).slice(0, 50).map((i: any, idx: number) => ({ key: `i${idx}`, category_id: str(i.category_id, 40), quantity: Math.max(1, Math.trunc(Number(i.quantity) || 1)), year: Number(i.year) >= 1950 && Number(i.year) <= new Date().getFullYear() + 1 ? Math.trunc(Number(i.year)) : null }));
     const r = priceQuote(cfg, { items, channel: channelFor(body.partner_link ?? 'none'), term: Number(body.term) || cfg.settings.default_term,
       manualDiscountBp: Number(body.manualDiscountBp) || 0, overrides: Array.isArray(body.overrides) ? body.overrides : undefined });
     if (who.role === 'commercial') { // comercial não vê custos/margens, apenas se a oferta é válida
@@ -187,7 +187,7 @@ export default async (req: Request, context: Context) => {
       if (str(b.website, 100)) throw new HttpError(400, 'Não foi possível processar');
       if (Number(b.elapsed_ms) > 0 && Number(b.elapsed_ms) < 4000) throw new HttpError(400, 'Preenchimento muito rápido. Tente novamente.');
       await rateLimit(`quote:ip:${ih}`, 12, 3600);
-      const input = validateQuoteInput(b);
+      const input = validateQuoteInput(b, { requireYear: true });
       await rateLimit(`quote:tel:${tenant.id}:${input.whatsapp}`, 8, 86400);
       const r = await createQuote(tenant, input, { ip_hash: ih, user_agent: ua });
       return json({ token: r.token, code: r.code });

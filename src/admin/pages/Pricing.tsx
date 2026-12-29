@@ -35,7 +35,7 @@ export default function Pricing() {
   const owner = can('owner');
   const [tab, setTab] = useState<'prices' | 'tiers' | 'costs' | 'matrix' | 'profit'>('prices');
   const [tiers, setTiers] = useState<TierRow[]>([]);
-  const [rules, setRules] = useState<{ conventional_terms: number[]; margin_healthy_bp: number; margin_min_bp: number }>({ conventional_terms: [12], margin_healthy_bp: 2000, margin_min_bp: 1000 });
+  const [rules, setRules] = useState<{ conventional_terms: number[]; margin_healthy_bp: number; margin_min_bp: number; age_surcharges: { max_age: number; monthly_cents: number }[] }>({ conventional_terms: [12], margin_healthy_bp: 2000, margin_min_bp: 1000, age_surcharges: [] });
   const [data, setData] = useState<Awaited<ReturnType<typeof loadPricingCfg>>>(null);
   const [edits, setEdits] = useState<Record<string, { adhesion_cents?: number; monthly_cents?: number }>>({});
   const [costs, setCosts] = useState<any>(null);
@@ -44,7 +44,8 @@ export default function Pricing() {
   const load = async () => {
     const d = await loadPricingCfg(tenant!.id); setData(d); setCosts(d?.costs ?? null); setMinMargin(Number(d?.settings.min_margin_cents ?? 0)); setEdits({});
     setTiers((d?.volumeTiers ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })));
-    if (d) setRules({ conventional_terms: d.settings.conventional_terms ?? d.settings.allowed_terms, margin_healthy_bp: d.settings.margin_healthy_bp ?? 2000, margin_min_bp: d.settings.margin_min_bp ?? 1000 });
+    if (d) setRules({ conventional_terms: d.settings.conventional_terms ?? d.settings.allowed_terms, margin_healthy_bp: d.settings.margin_healthy_bp ?? 2000, margin_min_bp: d.settings.margin_min_bp ?? 1000,
+      age_surcharges: [2, 5].map((max_age) => ({ max_age, monthly_cents: Number((d.settings.age_surcharges ?? []).find((a: any) => Number(a.max_age) === max_age)?.monthly_cents ?? 0) })) });
   };
   useEffect(() => { if (tenant) load(); }, [tenant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -57,7 +58,7 @@ export default function Pricing() {
         prices.push({ category_id, tier: tier as Tier, channel: channel as Channel, term_months: Number(term), adhesion_cents: e.adhesion_cents, monthly_cents: e.monthly_cents, active: true });
     }
     return { ...data.cfg, prices, costs: { ...data.cfg.costs, ...Object.fromEntries(Object.entries(costs ?? {}).map(([k, v]) => [k, /cents$|_bp$|count$|_chips$/.test(k) ? Number(v) : v])) }, minMarginCents: minMargin,
-      volumeTiers: tiers.filter((t) => !t._del), conventionalTerms: rules.conventional_terms, marginHealthyBp: rules.margin_healthy_bp, marginMinBp: rules.margin_min_bp };
+      volumeTiers: tiers.filter((t) => !t._del), conventionalTerms: rules.conventional_terms, marginHealthyBp: rules.margin_healthy_bp, marginMinBp: rules.margin_min_bp, ageSurcharges: rules.age_surcharges };
   }, [data, edits, costs, minMargin, tiers, rules]);
 
   if (!data || !preview) return <div className="flex justify-center p-20"><Spinner /></div>;
@@ -150,6 +151,9 @@ export default function Pricing() {
               <FieldInput f={{ key: 'min', label: 'Resultado mínimo por veículo/contrato', type: 'money', hint: 'Ofertas abaixo disso são bloqueadas automaticamente.' }} value={minMargin} onChange={setMinMargin} />
               <FieldInput f={{ key: 'mh', label: 'Margem saudável (a partir de)', type: 'percent', hint: 'Acima disso, contratação automática.' }} value={rules.margin_healthy_bp} onChange={(v) => setRules({ ...rules, margin_healthy_bp: Number(v) || 0 })} />
               <FieldInput f={{ key: 'mm', label: 'Margem mínima (aprovação administrativa)', type: 'percent', hint: 'Abaixo disso, contratação automática bloqueada.' }} value={rules.margin_min_bp} onChange={(v) => setRules({ ...rules, margin_min_bp: Number(v) || 0 })} />
+              {rules.age_surcharges.map((a, i) => (
+                <FieldInput key={a.max_age} f={{ key: `age${a.max_age}`, label: a.max_age === 2 ? 'Acréscimo mensal — veículo com até 2 anos de uso' : 'Acréscimo mensal — veículo de 3 a 5 anos de uso', type: 'money', hint: 'Somado à mensalidade no Essencial e no Premium, em todas as categorias. Zero desliga.' }}
+                  value={a.monthly_cents} onChange={(v) => setRules({ ...rules, age_surcharges: rules.age_surcharges.map((x, j) => (j === i ? { ...x, monthly_cents: Math.max(0, Number(v) || 0) } : x)) })} />))}
               <div><p className="mb-2 text-sm font-medium text-ink-200">Prazos do convencional</p><div className="flex gap-3">{terms.map((t) => (
                 <label key={t} className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-[#d4a017]" disabled={!owner} checked={rules.conventional_terms.includes(t)}
                   onChange={(e) => setRules({ ...rules, conventional_terms: e.target.checked ? [...rules.conventional_terms, t].sort((a, b) => a - b) : rules.conventional_terms.filter((x) => x !== t) })} />{t} meses</label>))}</div>

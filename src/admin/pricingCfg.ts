@@ -24,6 +24,7 @@ export async function loadPricingCfg(tenantId: string): Promise<{ cfg: PricingCo
     minMarginCents: Number(st.min_margin_cents), maxVehiclesAuto: st.max_vehicles_auto, allowedTerms: st.allowed_terms,
     volumeTiers: (vt.data ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })),
     conventionalTerms: st.conventional_terms ?? undefined, marginHealthyBp: st.margin_healthy_bp ?? undefined, marginMinBp: st.margin_min_bp ?? undefined,
+    ageSurcharges: Array.isArray(st.age_surcharges) ? st.age_surcharges.map((a: any) => ({ max_age: Number(a.max_age), monthly_cents: Number(a.monthly_cents) })) : undefined,
   };
   return { cfg, settings: st, costs: c, categories: cats.data ?? [], volumeTiers: vt.data ?? [] };
 }

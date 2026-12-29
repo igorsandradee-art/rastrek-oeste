@@ -42,7 +42,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
   }, [cfg, it.category_id, q]);
   const models = useMemo(() => cfg.models.filter((m) => m.category_id === it.category_id && m.brand_id === it.brand_id && m.name.toLowerCase().includes(mq.toLowerCase())), [cfg, it, mq]);
   const hasCatalog = cfg.models.some((m) => m.category_id === it.category_id);
-  const valid = !!it.category_id && it.quantity >= 1;
+  const valid = !!it.category_id && it.quantity >= 1 && !!it.year;
   const name = [it.brand_name, it.model_name].filter(Boolean).join(' ') || cat?.name || 'Veículo';
   const modelImg = modelImage(cfg.models, it.model_id, it.year);
 
@@ -104,7 +104,7 @@ function VehiclePicker({ cfg, initial, onSave, onClose }: { cfg: PublicConfig; i
           )}
           {cat && (
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Ano (opcional)">
+              <Field label="Ano do veículo">
                 <select value={it.year ?? ''} onChange={(e) => setIt({ ...it, year: e.target.value ? Number(e.target.value) : undefined })} className="focus-ring h-12 w-full rounded-xl border border-white/10 bg-ink-850 px-3 text-white">
                   <option value="">—</option>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
                 </select>

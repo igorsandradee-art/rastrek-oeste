@@ -138,3 +138,33 @@ describe('descontos e frotas', () => {
     expect(r.tiers.essencial.available).toBe(false);
   });
 });
+
+describe('acréscimo por ano do veículo', () => {
+  const now = new Date('2026-12-29T12:00:00Z');
+  const ages = [{ max_age: 2, monthly_cents: 1000 }, { max_age: 5, monthly_cents: 500 }];
+  it('faixas: até 2 anos +10, de 3 a 5 anos +5, acima de 5 anos sem acréscimo, sem ano sem acréscimo', () => {
+    const cfg = { ...makeCfg(), ageSurcharges: ages };
+    const run = (year?: number) => priceQuote(cfg, { items: [{ key: 'a', category_id: CAT.carro, quantity: 1, year }], channel: 'conventional', term: 12, now });
+    const base = run();
+    for (const [year, add] of [[2027, 1000], [2024, 1000], [2023, 500], [2021, 500], [2020, 0], [2005, 0]] as const) {
+      const r = run(year);
+      for (const t of ['essencial', 'premium'] as const) {
+        expect(r.tiers[t].lines[0].unitMonthly - base.tiers[t].lines[0].unitMonthly).toBe(add);
+        expect(r.tiers[t].lines[0].ageSurcharge).toBe(add);
+        expect(r.tiers[t].lines[0].unitAdhesion).toBe(base.tiers[t].lines[0].unitAdhesion);
+      }
+    }
+  });
+  it('sem configuração não altera preço', () => {
+    const cfg = makeCfg();
+    const a = priceQuote(cfg, { items: [{ key: 'a', category_id: CAT.carro, quantity: 1, year: 2026 }], channel: 'conventional', term: 12, now });
+    const b = priceQuote(cfg, { items: [{ key: 'a', category_id: CAT.carro, quantity: 1 }], channel: 'conventional', term: 12, now });
+    expect(a.tiers.essencial.monthly).toBe(b.tiers.essencial.monthly);
+  });
+  it('vale por linha: frota com anos diferentes soma o acréscimo de cada linha × quantidade', () => {
+    const cfg = { ...makeCfg(), ageSurcharges: ages };
+    const r = priceQuote(cfg, { items: [{ key: 'a', category_id: CAT.carro, quantity: 2, year: 2025 }, { key: 'b', category_id: CAT.carro, quantity: 3, year: 2010 }], channel: 'conventional', term: 12, now });
+    const s = priceQuote(cfg, { items: [{ key: 'a', category_id: CAT.carro, quantity: 2 }, { key: 'b', category_id: CAT.carro, quantity: 3 }], channel: 'conventional', term: 12, now });
+    expect(r.tiers.essencial.monthly - s.tiers.essencial.monthly).toBe(2 * 1000);
+  });
+});

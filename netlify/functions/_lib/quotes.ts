@@ -17,7 +17,7 @@ export interface CreateQuoteInput {
   consent: boolean; ref?: string; utm_source?: string; utm_medium?: string; utm_campaign?: string;
 }
 
-export function validateQuoteInput(b: any): CreateQuoteInput {
+export function validateQuoteInput(b: any, opts: { requireYear?: boolean } = {}): CreateQuoteInput {
   const errors: string[] = [];
   const customer_type = b.customer_type;
   if (!['pf', 'pj', 'frota'].includes(customer_type)) errors.push('Tipo de cliente inválido');
@@ -42,6 +42,7 @@ export function validateQuoteInput(b: any): CreateQuoteInput {
     year: i.year ? Math.trunc(Number(i.year)) : undefined, quantity: Math.trunc(Number(i.quantity) || 0),
   }));
   if (items.some((i: any) => !i.category_id || i.quantity < 1 || i.quantity > 5000)) errors.push('Quantidade de veículos inválida');
+  if (opts.requireYear && items.some((i: any) => !i.year)) errors.push('Informe o ano de cada veículo');
   if (items.some((i: any) => i.year && (i.year < 1950 || i.year > new Date().getFullYear() + 1))) errors.push('Ano do veículo inválido');
   if (b.consent !== true) errors.push('É necessário autorizar o uso dos dados para gerar a proposta');
   if (errors.length) throw new HttpError(422, errors.join('. '));
@@ -131,7 +132,7 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
   const channel = channelFor(input.partner_link);
   const keyed = input.items.map((it, idx) => ({ ...it, key: `i${idx}` }));
   // Ofertas manuais abaixo da margem só com autorização explícita do proprietário (tratado em pricingBundle).
-  const { pr, pub, sel } = pricingBundle(cfg, keyed.map((i) => ({ key: i.key, category_id: i.category_id, quantity: i.quantity })), channel, term,
+  const { pr, pub, sel } = pricingBundle(cfg, keyed.map((i) => ({ key: i.key, category_id: i.category_id, quantity: i.quantity, year: i.year ?? null })), channel, term,
     input.selection ?? null, meta.manual);
   const anyAvailable = pr.tiers.essencial.available || pr.tiers.premium.available;
   const custom = pr.customItemKeys.length > 0 || !anyAvailable;
@@ -376,12 +377,12 @@ export async function getProposal(token: string, verifyCode: string | null) {
 
 async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null }, event?: (changed: boolean, sel: Selection) => [string, string, unknown] | null) {
   const sb = db();
-  const [cfg, itemsR] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('quote_items').select('id,category_id,quantity,sort').eq('quote_id', q.id).order('sort')]);
+  const [cfg, itemsR] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('quote_items').select('id,category_id,quantity,year,sort').eq('quote_id', q.id).order('sort')]);
   const items = must(itemsR) as any[];
   const term = opts.term ?? q.term_months;
   if (!cfg.allowedTerms.includes(term)) throw new HttpError(422, 'Prazo indisponível');
   const channel = (opts.channel ?? q.channel) as any;
-  const keyed = items.map((i, idx) => ({ id: i.id, key: `i${idx}`, category_id: i.category_id, quantity: i.quantity }));
+  const keyed = items.map((i, idx) => ({ id: i.id, key: `i${idx}`, category_id: i.category_id, quantity: i.quantity, year: i.year ?? null }));
   const selection = opts.selection !== undefined ? opts.selection : (q.plan_selection ?? q.pricing?.selection ?? null);
   const { pr, pub, sel } = pricingBundle(cfg, keyed, channel, term, selection, undefined);
   const plan = q.selected_tier as PlanKey | null;
