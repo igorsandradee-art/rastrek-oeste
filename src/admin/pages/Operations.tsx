@@ -365,65 +365,138 @@ export function FleetImport({ onClose, onDone }: { onClose: () => void; onDone: 
 }
 
 // ================= FICHA DO CLIENTE =================
-export function CustomerSheet({ c, onClose }: { c: any; onClose: () => void }) {
-  const { can } = useAdmin();
+const DUN: Record<string, string> = { notice: 'aviso', suspension: 'suspensão possível', rescission: 'rescisão possível' };
+/** Ficha única do cliente: cadastro, contratos, veículos (ativar, cancelar, devolução), cobranças e histórico — sem trocar de menu. */
+export function CustomerSheet({ c, onClose, onEdit }: { c: any; onClose: () => void; onEdit?: () => void }) {
+  const { can, tenant } = useAdmin(); const toast = useToast();
   const [d, setD] = useState<any | null>(null); const [tab, setTab] = useState<'resumo' | 'contratos' | 'veiculos' | 'pagamentos' | 'historico'>('resumo'); const go = useNavigate();
+  const [veh, setVeh] = useState<any>(null); const [act, setAct] = useState<null | { kind: 'install' | 'cancel'; v: any }>(null); const [form, setForm] = useState<any>({}); const [busy, setBusy] = useState(false);
+  const [n, setN] = useState(0); const reload = () => setN((x) => x + 1);
   useEffect(() => {
     (async () => {
-      const [quotes, vehicles, payments, tickets] = await Promise.all([
-        supabase.from('quotes').select('id,code,quote_status,contract_status,payment_status,term_months,adhesion_total_cents,monthly_total_cents,contract_total_cents,created_at').eq('customer_id', c.id).order('created_at'),
-        supabase.from('vehicles').select('id,plate,nickname,brand_name,model_name,status,branch').eq('customer_id', c.id),
-        supabase.from('payments').select('id,kind,installment,amount_cents,due_date,status,approved_at').eq('customer_id', c.id).order('due_date'),
+      const [quotes, vehicles, payments, tickets, stock] = await Promise.all([
+        supabase.from('quotes').select('id,code,quote_status,contract_status,payment_status,payment_method,term_months,adhesion_total_cents,monthly_total_cents,contract_total_cents,created_at,whatsapp').eq('customer_id', c.id).order('created_at'),
+        supabase.from('vehicles').select('*').eq('customer_id', c.id).order('created_at'),
+        supabase.from('payments').select('id,quote_id,vehicle_id,kind,installment,amount_cents,due_date,status,approved_at,method,boleto_line,pix_payload,dunning_stage,last_attempt_status,simulated').eq('customer_id', c.id).order('due_date'),
         supabase.from('tickets').select('id,protocol,title,status,created_at').eq('customer_id', c.id).order('created_at', { ascending: false }),
+        supabase.from('equipment_stock').select('id,kind,identifier,model,operator,company,status').eq('tenant_id', c.tenant_id).eq('status', 'in_stock').limit(500),
       ]);
       const ids = (quotes.data ?? []).map((q: any) => q.id);
       const fin = can('owner', 'financial') && ids.length ? (await supabase.from('quote_financials').select('quote_id,snapshot').in('quote_id', ids)).data ?? [] : [];
-      const [contracts, installs] = ids.length ? await Promise.all([
+      const [contracts, installs, subs] = ids.length ? await Promise.all([
         supabase.from('contracts').select('quote_id,status,validation_code,template_version,accepted_at').in('quote_id', ids).then((r) => r.data ?? []),
-        supabase.from('installations').select('quote_id,status,scheduled_date,scheduled_time').in('quote_id', ids).then((r) => r.data ?? [])]) : [[], []];
+        supabase.from('installations').select('quote_id,status,scheduled_date,scheduled_time').in('quote_id', ids).then((r) => r.data ?? []),
+        can('owner', 'financial') ? supabase.from('payment_subscriptions').select('quote_id,status,card_brand,card_last4,failed_count').in('quote_id', ids).then((r) => r.data ?? []) : Promise.resolve([])]) : [[], [], []];
       const events = ids.length ? (await supabase.from('quote_events').select('type,message,created_at').in('quote_id', ids).order('created_at', { ascending: false }).limit(200)).data ?? [] : [];
-      setD({ quotes: quotes.data ?? [], vehicles: vehicles.data ?? [], payments: payments.data ?? [], tickets: tickets.data ?? [], fin, events, contracts, installs });
+      setD({ quotes: quotes.data ?? [], vehicles: vehicles.data ?? [], payments: payments.data ?? [], tickets: tickets.data ?? [], stock: stock.data ?? [], fin, events, contracts, installs, subs });
     })();
-  }, [c.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [c.id, n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const today = new Date().toISOString().slice(0, 10);
   const won = d?.quotes.filter((q: any) => q.contract_status === 'accepted') ?? [];
   const contractual = won.reduce((s: number, q: any) => s + Number(q.contract_total_cents ?? 0), 0);
-  const received = d?.payments.filter((p: any) => p.status === 'approved').reduce((s: number, p: any) => s + Number(p.amount_cents), 0) ?? 0;
-  const overdue = d?.payments.filter((p: any) => ['awaiting', 'rejected'].includes(p.status) && p.due_date && p.due_date < new Date().toISOString().slice(0, 10)) ?? [];
+  const pays = d?.payments ?? [];
+  const received = pays.filter((p: any) => p.status === 'approved').reduce((s: number, p: any) => s + Number(p.amount_cents), 0);
+  const open = pays.filter((p: any) => p.status === 'awaiting');
+  const overdue = open.filter((p: any) => p.due_date && p.due_date < today);
+  const next = open.filter((p: any) => p.kind === 'monthly' && (!p.due_date || p.due_date >= today))[0];
   const internal = d?.fin.map((f: any) => { const q = d.quotes.find((x: any) => x.id === f.quote_id); return f.snapshot?.result?.tiers?.[q?.selected_tier ?? 'essencial']?.internal; }).filter(Boolean) ?? [];
   const sum = (k: string) => internal.reduce((s: number, x: any) => s + Number(x?.[k] ?? 0), 0);
+  const [isDemo, setIsDemo] = useState(false);
+  useEffect(() => { supabase.from('tenants').select('is_demo').eq('id', c.tenant_id).maybeSingle().then((r) => setIsDemo(!!(r.data as any)?.is_demo)); }, [c.tenant_id]);
+  const run = async (fn: () => PromiseLike<any>, ok: string) => {
+    setBusy(true);
+    try { const r = await fn(); if (r?.error) throw new Error(r.error.message); toast('success', ok); setAct(null); reload(); }
+    catch (e: any) { toast('error', e.message); } finally { setBusy(false); }
+  };
+  const install = () => run(() => supabase.rpc('staff_install_vehicle', { p_vehicle: act!.v.id, p_data: { imei: form.imei, iccid: form.iccid, line: form.line, operator: form.operator, company: form.company } }), 'Veículo ativado. Mensalidades geradas (1ª grátis).');
+  const cancel = () => run(() => supabase.rpc('staff_cancel_vehicle', { p_vehicle: act!.v.id, p_reason: form.reason ?? '', p_returned: !!form.returned }), 'Serviço cancelado. Parcelas futuras canceladas.');
+  const pickStock = (kind: string, id: string) => { const it = d.stock.find((x: any) => x.id === id); if (!it) return; setForm((f: any) => kind === 'tracker' ? { ...f, imei: it.identifier } : { ...f, iccid: it.identifier, operator: it.operator ?? f.operator, company: it.company ?? f.company }); };
   return (
     <Modal open onClose={onClose} wide title={c.name}>
-      <p className="text-sm text-ink-300">{c.person_type === 'pj' ? 'CNPJ' : 'CPF'} {c.document ?? '—'} · {c.email ?? 'sem e-mail'} · {c.phone ?? ''} · {[c.address_city, c.address_state].filter(Boolean).join('/')}</p>
-      <Segmented className="mt-4" value={tab} onChange={setTab} options={[{ value: 'resumo', label: 'Resumo' }, { value: 'contratos', label: `Contratos (${d?.quotes.length ?? 0})` }, { value: 'veiculos', label: `Veículos (${d?.vehicles.length ?? 0})` }, { value: 'pagamentos', label: 'Recebimentos' }, { value: 'historico', label: 'Histórico' }]} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-300">{c.person_type === 'pj' ? 'CNPJ' : 'CPF'} {c.document ?? '—'} · {c.email ?? 'sem e-mail'} · {c.phone ?? ''} · {[c.address_city, c.address_state].filter(Boolean).join('/')}</p>
+        <div className="flex flex-wrap gap-2">
+          {onEdit && can('owner', 'commercial') && <Button size="sm" variant="dark" onClick={onEdit}>Editar cadastro</Button>}
+          {can('owner', 'commercial') && <Button size="sm" onClick={() => go(`/admin/novo-cliente?cliente=${c.id}`)} icon={<Plus className="size-4" />}>Adicionar veículos</Button>}
+        </div>
+      </div>
+      <Segmented className="mt-4" value={tab} onChange={setTab} options={[{ value: 'resumo', label: 'Resumo' }, { value: 'contratos', label: `Contratos (${d?.quotes.length ?? 0})` }, { value: 'veiculos', label: `Veículos (${d?.vehicles.length ?? 0})` }, { value: 'pagamentos', label: 'Financeiro' }, { value: 'historico', label: 'Histórico' }]} />
       {!d ? <Spinner className="mt-6" /> : tab === 'resumo' ? (
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <Stat label="Propostas" value={d.quotes.length} /><Stat label="Contratos aceitos" value={won.length} /><Stat label="Receita contratual" value={fmtBRL(contractual)} />
+          <Stat label="Veículos ativos" value={`${d.vehicles.filter((v: any) => v.status === 'active').length} de ${d.vehicles.length}`} /><Stat label="Contratos aceitos" value={won.length} /><Stat label="Receita contratual (prevista)" value={fmtBRL(contractual)} />
           <Stat label="Recebido" value={fmtBRL(received)} tone="green" /><Stat label="Em atraso" value={`${overdue.length} · ${fmtBRL(overdue.reduce((s: number, p: any) => s + Number(p.amount_cents), 0))}`} tone="amber" />
-          <Stat label="Tickets abertos" value={d.tickets.filter((t: any) => !['resolvido', 'fechado'].includes(t.status)).length} />
+          <Stat label="Próxima cobrança" value={next ? `${fmtBRL(next.amount_cents)} · ${fmtDate(next.due_date)}` : '—'} />
           {can('owner', 'financial') && internal.length > 0 && <>
             <Stat label="Lucro estimado" value={fmtBRL(sum('result'))} /><Stat label="Capital necessário" value={fmtBRL(sum('capital'))} />
             <Stat label="Margem média" value={`${(internal.reduce((s: number, x: any) => s + Number(x.marginBp ?? 0), 0) / internal.length / 100).toFixed(1)}%`} /></>}
         </div>
       ) : tab === 'contratos' ? (
         <ul className="mt-4 space-y-2 text-sm">{d.quotes.map((q: any) => {
-          const ct = d.contracts.find((x: any) => x.quote_id === q.id); const ins = d.installs.find((x: any) => x.quote_id === q.id);
+          const ct = d.contracts.find((x: any) => x.quote_id === q.id); const ins = d.installs.find((x: any) => x.quote_id === q.id); const sub = d.subs.find((x: any) => x.quote_id === q.id);
           return (
             <li key={q.id} className="rounded-xl border border-white/10 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono text-xs">{q.code}</span><span className="text-xs text-ink-400">{q.term_months} meses · {fmtBRL(q.monthly_total_cents ?? 0)}/mês</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono text-xs">{q.code}</span><span className="text-xs text-ink-400">{q.term_months} meses · {fmtBRL(q.monthly_total_cents ?? 0)}/mês · {PAYM[q.payment_method] ?? 'forma não escolhida'}</span></div>
               <p className="mt-1 text-xs text-ink-300">Contrato: {ct ? (ct.status === 'accepted' ? `aceito em ${fmtDate(ct.accepted_at, true)}` : 'aguardando aceite') + ` · v${ct.template_version} · ${ct.validation_code ?? ''}` : 'não emitido'}
-                {' · '}Pagamento: {statusText('payment_status', q.payment_status)}{' · '}Instalação: {ins ? statusText('installation_status', ins.status) : 'não liberada'}</p>
-              <div className="mt-2 flex gap-2"><Button size="sm" variant="dark" onClick={() => go(`/admin/novo-cliente?q=${q.id}`)}>Continuar no fluxo guiado</Button><Button size="sm" variant="ghost" onClick={() => go(`/admin/orcamentos/${q.id}`)}>Abrir orçamento</Button></div>
+                {' · '}Adesão: {statusText('payment_status', q.payment_status)}{' · '}Instalação: {ins ? statusText('installation_status', ins.status) : 'não liberada'}
+                {sub && ` · Cartão ${sub.card_last4 ?? ''}: ${sub.status === 'active' ? 'recorrência ativa' : sub.status === 'past_due' ? 'em atraso' : sub.status === 'cancelled' ? 'recorrência cancelada' : 'pendente'}`}</p>
+              <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="dark" onClick={() => go(`/admin/novo-cliente?q=${q.id}`)}>Continuar no fluxo guiado</Button><Button size="sm" variant="ghost" onClick={() => go(`/admin/orcamentos/${q.id}`)}>Abrir orçamento</Button>
+                {sub?.status === 'active' && can('owner', 'financial', 'commercial') && isDemo && <Button size="sm" variant="ghost" loading={busy} onClick={() => confirm('Cancelar a cobrança automática no cartão? As próximas mensalidades passam para PIX, com o mesmo valor.') && run(() => api('admin/billing/method', { auth: true, body: { tenant_id: tenant!.id, quote_id: q.id, action: 'card_cancel' } }), 'Recorrência cancelada; próximas mensalidades por PIX.')}>Cancelar recorrência</Button>}</div>
             </li>
           );
         })}</ul>
       ) : tab === 'veiculos' ? (
-        <ul className="mt-4 divide-y divide-white/5 text-sm">{d.vehicles.map((v: any) => <li key={v.id} className="flex justify-between py-2"><span>{v.plate ?? v.nickname ?? 'sem placa'} · {[v.brand_name, v.model_name].filter(Boolean).join(' ')}{v.branch ? ` · ${v.branch}` : ''}</span><StatusBadge group="vehicle_status" value={v.status} /></li>)}</ul>
+        <ul className="mt-4 divide-y divide-white/5 text-sm">{d.vehicles.map((v: any) => {
+          const vp = pays.filter((p: any) => p.vehicle_id === v.id && p.kind === 'monthly'); const nx = vp.find((p: any) => p.status === 'awaiting');
+          return (
+            <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <button type="button" className="text-left hover:text-gold-300" onClick={() => setVeh(v)}>
+                <span className="font-medium">{v.plate ?? v.nickname ?? 'sem placa'}</span> · {[v.brand_name, v.model_name, v.year].filter(Boolean).join(' ')} · {v.tier === 'premium' ? 'Premium' : 'Essencial'}
+                <span className="block text-xs text-ink-400">{v.equipment_imei ? `IMEI ${v.equipment_imei}` : 'sem rastreador'}{v.chip_iccid ? ` · chip ${v.chip_iccid}` : ''}{nx ? ` · próxima ${fmtBRL(nx.amount_cents)} em ${fmtDate(nx.due_date)}` : ''}{v.status === 'inactive' ? ` · ${v.equipment_returned_at ? 'equipamento devolvido' : 'devolução pendente (comodato)'}` : ''}</span>
+              </button>
+              <span className="flex flex-wrap items-center gap-2"><StatusBadge group="vehicle_status" value={v.status} />
+                {v.status === 'pending_install' && can('owner', 'commercial') && <Button size="sm" onClick={() => { setForm({}); setAct({ kind: 'install', v }); }}>Ativar</Button>}
+                {v.status !== 'inactive' && can('owner', 'commercial') && <Button size="sm" variant="ghost" onClick={() => { setForm({}); setAct({ kind: 'cancel', v }); }}>Cancelar serviço</Button>}
+                {v.status === 'inactive' && !v.equipment_returned_at && can('owner', 'commercial', 'installer') && <Button size="sm" variant="dark" loading={busy} onClick={() => run(() => supabase.rpc('staff_equipment_return', { p_vehicle: v.id }), 'Devolução registrada.')}>Registrar devolução</Button>}</span>
+            </li>
+          );
+        })}</ul>
       ) : tab === 'pagamentos' ? (
-        <ul className="mt-4 divide-y divide-white/5 text-sm">{d.payments.map((p: any) => <li key={p.id} className="flex justify-between py-2"><span>{p.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${p.installment}`} · {fmtDate(p.due_date)}</span><span>{fmtBRL(p.amount_cents)} · {statusText('payment_status', p.status)}</span></li>)}</ul>
+        <div className="mt-4">
+          <div className="grid gap-3 sm:grid-cols-4"><Stat label="Pagas" value={`${pays.filter((p: any) => p.status === 'approved').length} · ${fmtBRL(received)}`} tone="green" /><Stat label="Pendentes" value={`${open.length} · ${fmtBRL(open.reduce((s: number, p: any) => s + Number(p.amount_cents), 0))}`} />
+            <Stat label="Em atraso" value={`${overdue.length}`} tone="amber" /><Stat label="Próxima cobrança" value={next ? fmtDate(next.due_date) : '—'} /></div>
+          <ul className="mt-4 divide-y divide-white/5 text-sm">{pays.map((p: any) => {
+            const v = d.vehicles.find((x: any) => x.id === p.vehicle_id);
+            return (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>{p.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${p.installment}`}{v ? ` · ${v.plate ?? v.nickname ?? ''}` : ''} · {fmtDate(p.due_date)} · {PAYM[p.method] ?? p.method}</span>
+                <span className="flex items-center gap-2">{fmtBRL(p.amount_cents)} · {statusText('payment_status', p.status)}{p.dunning_stage && p.status === 'awaiting' && <Badge tone="red">{DUN[p.dunning_stage]}</Badge>}{p.simulated && <Badge tone="blue">simulação</Badge>}
+                  {isDemo && p.status === 'awaiting' && (p.boleto_line || p.pix_payload) && can('owner', 'financial') && <Button size="sm" variant="ghost" loading={busy} onClick={() => run(() => api('admin/billing/boleto-paid', { auth: true, body: { tenant_id: tenant!.id, payment_id: p.id } }), 'Pagamento confirmado (aviso simulado do banco).')}>Simular pagamento</Button>}</span>
+              </li>
+            );
+          })}</ul>
+        </div>
       ) : (
         <ul className="mt-4 space-y-2 text-sm">{[...d.events.map((e: any) => ({ at: e.created_at, t: e.message })), ...d.tickets.map((t: any) => ({ at: t.created_at, t: `Ticket ${t.protocol}: ${t.title}` }))]
           .sort((a, b) => b.at.localeCompare(a.at)).map((e, i) => <li key={i}><span className="text-xs text-ink-400">{fmtDate(e.at, true)}</span> — {e.t}</li>)}</ul>
       )}
+      {veh && <VehicleSheet v={{ ...veh, customer: c }} onClose={() => setVeh(null)} onSaved={() => { setVeh(null); reload(); }} />}
+      {act && (
+        <Modal open onClose={() => setAct(null)} title={`${act.kind === 'install' ? 'Ativar' : 'Cancelar serviço'} — ${act.v.plate ?? act.v.nickname ?? 'veículo'}`}
+          footer={<Button loading={busy} variant={act.kind === 'cancel' ? 'danger' : 'gold'} onClick={act.kind === 'install' ? install : cancel}>{act.kind === 'install' ? 'Ativar veículo' : 'Confirmar cancelamento'}</Button>}>
+          {act.kind === 'install' ? <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Rastreador do estoque"><Select value="" onChange={(e) => pickStock('tracker', e.target.value)}><option value="">Escolher…</option>{d.stock.filter((x: any) => x.kind === 'tracker').map((x: any) => <option key={x.id} value={x.id}>{x.identifier} {x.model ?? ''}</option>)}</Select></Field>
+            <Field label="IMEI"><Input value={form.imei ?? ''} onChange={(e) => setForm({ ...form, imei: e.target.value })} /></Field>
+            <Field label="Chip do estoque"><Select value="" onChange={(e) => pickStock('chip', e.target.value)}><option value="">Escolher…</option>{d.stock.filter((x: any) => x.kind === 'chip').map((x: any) => <option key={x.id} value={x.id}>{x.identifier} {x.operator ?? ''}</option>)}</Select></Field>
+            <Field label="Chip (ICCID)"><Input value={form.iccid ?? ''} onChange={(e) => setForm({ ...form, iccid: e.target.value })} /></Field>
+            <p className="text-xs text-ink-400 sm:col-span-2">Ao ativar, as mensalidades deste veículo são geradas automaticamente: a 1ª é grátis e as seguintes vencem conforme a forma de pagamento do contrato.</p>
+          </div> : <div className="space-y-3">
+            <Field label="Motivo"><Input value={form.reason ?? ''} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field>
+            <Switch checked={!!form.returned} onChange={(x) => setForm({ ...form, returned: x })} label="Equipamento já devolvido" />
+            <p className="text-xs text-ink-400">Somente as mensalidades futuras em aberto são canceladas; as vencidas continuam devidas. Sem devolução, o equipamento fica marcado como comodato pendente.</p>
+          </div>}
+        </Modal>
+      )}
     </Modal>
   );
 }
+const PAYM: Record<string, string> = { cartao: 'Cartão', boleto: 'Boleto', pix: 'PIX', dinheiro: 'Dinheiro', transferencia: 'Transferência', outro: 'Outro' };

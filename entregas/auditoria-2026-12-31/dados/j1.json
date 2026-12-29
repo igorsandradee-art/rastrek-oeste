@@ -1,0 +1,23 @@
+{
+ "token": "LJ7eaJn-3sRlP4w4nQ3NhIwQC8DODKnkN4Vs5zEBjPY",
+ "metrics": {
+  "clicks": {
+   "cartao": 57
+  },
+  "times": {
+   "simulador_carregamento": 728,
+   "gerar_proposta": 97,
+   "cadastro_para_contrato": 836,
+   "aceite_contrato": 1736,
+   "confirmacao_pagamento_cartao": 1886
+  },
+  "whatsapp": "https://wa.me/5577999990000?text=Ol%C3%A1!%20Tenho%20a%20proposta%20AT-2612-7EDTP%20da%20Rastrek%20Oeste%20e%20gostaria%20de%20falar%20com%20a%20equipe.",
+  "vencimento": {
+   "cartao_mostra_dia": false,
+   "boleto_mostra_dia": true,
+   "precoCartao": "",
+   "precoBoleto": ""
+  }
+ },
+ "errors": []
+}

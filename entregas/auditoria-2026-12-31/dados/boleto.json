@@ -1,0 +1,18 @@
+{
+ "cenario": "boleto",
+ "token": "a81CLzG5k5W_69XOdS4HgUfu_FvCdc5IBPeIwiuOTXk",
+ "adesao": 14990,
+ "boleto_line": true,
+ "pix": false,
+ "webhook": {
+  "status": 200,
+  "ok": true,
+  "outcome": "approved"
+ },
+ "dia_vencimento_exibido": true,
+ "confirmacao_ms": 694,
+ "cliques": {
+  "boleto": 39
+ },
+ "erros": []
+}

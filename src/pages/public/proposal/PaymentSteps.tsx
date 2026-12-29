@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { CreditCard, Barcode, QrCode, Copy, ShieldCheck, Lock, RefreshCw, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { CreditCard, Barcode, QrCode, Copy, ShieldCheck, Lock, RefreshCw, CheckCircle2, AlertTriangle, FileDown } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Button, Card, Field, Input, Notice, Badge, useToast, cx } from '@/components/ui';
 import { fmtBRL } from '@/shared/money';
@@ -10,7 +11,7 @@ const ICON: Record<PayMethod, typeof CreditCard> = { cartao: CreditCard, boleto:
 const HINT: Record<PayMethod, string> = {
   cartao: 'Cobrança automática todo mês. Não ocupa o limite do contrato inteiro.',
   boleto: 'Boleto mensal enviado antes de cada vencimento.',
-  pix: 'Pagamento por PIX com envio do comprovante.',
+  pix: 'QR Code gerado a cada mês, com confirmação automática.',
 };
 type Pay = NonNullable<NonNullable<Proposal['sensitive']>['payment']>;
 const fmtDate = (d: string | null) => (d ? new Date(d.slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR') : '—');
@@ -95,7 +96,33 @@ export function CardPayment({ p, token, verify, onDone }: { p: Proposal; token: 
   );
 }
 
-function BoletoBox({ pay, token, verify, onDone }: { pay: NonNullable<Proposal['sensitive']>['payments'][number]; token: string; verify: string; onDone: () => void }) {
+type PayRow = NonNullable<Proposal['sensitive']>['payments'][number];
+async function docPdf(kind: 'boleto' | 'recibo', pay: PayRow, p: Proposal) {
+  const { boletoPdf, receiptPdf, shareOrDownload } = await import('@/lib/pdf');
+  const payer = { name: p.sensitive?.customer?.name ?? p.quote.contact_name ?? '', document: p.sensitive?.customer?.document ?? null };
+  const doc = kind === 'boleto' ? await boletoPdf(p.company, pay, payer, p.quote.code) : await receiptPdf(p.company, pay, payer, p.quote.code);
+  await shareOrDownload(doc, `${kind === 'boleto' ? 'Boleto' : 'Comprovante'}-${p.quote.code}-${pay.kind === 'adhesion' ? 'adesao' : `m${pay.installment}`}.pdf`);
+}
+function PixBox({ pay, token, verify, onDone }: { pay: PayRow; token: string; verify: string; onDone: () => void }) {
+  const toast = useToast(); const [qr, setQr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  useEffect(() => { if (pay.pix_payload) QRCode.toDataURL(pay.pix_payload, { margin: 1, width: 280 }).then(setQr); }, [pay.pix_payload]);
+  const gen = async () => { setBusy(true); try { await api(`proposal/${token}`, { body: { action: 'pix_issue', verify, payment_id: pay.id } }); onDone(); } catch (e: any) { toast('error', e.message); } finally { setBusy(false); } };
+  return (
+    <div className="rounded-2xl border border-white/10 bg-ink-850 p-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div><p className="text-sm text-ink-300">{pay.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${pay.installment}`} · vence {fmtDate(pay.due_date)}</p><p className="text-2xl font-bold text-gold-400">{fmtBRL(pay.amount_cents)}</p></div>
+        {!pay.pix_payload && <Button size="sm" variant="dark" loading={busy} onClick={gen} icon={<QrCode className="size-4" />}>Gerar PIX</Button>}
+      </div>
+      {pay.pix_payload && <div className="mt-3 flex flex-wrap items-center gap-3">
+        {qr && <img src={qr} alt="QR Code PIX" className="size-28 rounded-lg bg-white p-1" />}
+        <div className="min-w-0 flex-1"><p className="mb-1.5 text-xs text-ink-400">PIX Copia e Cola · confirmação automática</p>
+          <div className="flex gap-2"><code className="block min-w-0 flex-1 truncate rounded-xl border border-white/10 bg-ink-900 px-3 py-3 text-xs">{pay.pix_payload}</code>
+            <Button variant="dark" onClick={() => { navigator.clipboard.writeText(pay.pix_payload!); toast('success', 'Código PIX copiado!'); }} icon={<Copy className="size-4" />}>Copiar</Button></div></div>
+      </div>}
+    </div>
+  );
+}
+function BoletoBox({ pay, token, verify, onDone, p }: { pay: PayRow; token: string; verify: string; onDone: () => void; p: Proposal }) {
   const toast = useToast(); const [busy, setBusy] = useState(false);
   const reissue = async () => {
     setBusy(true);
@@ -106,7 +133,8 @@ function BoletoBox({ pay, token, verify, onDone }: { pay: NonNullable<Proposal['
     <div className="rounded-2xl border border-white/10 bg-ink-850 p-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div><p className="text-sm text-ink-300">{pay.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${pay.installment}`} · vence {fmtDate(pay.due_date)}</p><p className="text-2xl font-bold text-gold-400">{fmtBRL(pay.amount_cents)}</p></div>
-        <Button size="sm" variant="dark" loading={busy} onClick={reissue} icon={<RefreshCw className="size-4" />}>{pay.boleto_line ? 'Segunda via' : 'Gerar boleto'}</Button>
+        <div className="flex gap-2">{pay.boleto_line && <Button size="sm" variant="dark" onClick={() => docPdf('boleto', pay, p)} icon={<FileDown className="size-4" />}>Boleto (PDF)</Button>}
+          <Button size="sm" variant="dark" loading={busy} onClick={reissue} icon={<RefreshCw className="size-4" />}>{pay.boleto_line ? 'Segunda via' : 'Gerar boleto'}</Button></div>
       </div>
       {pay.boleto_line && (
         <div className="mt-3">
@@ -128,48 +156,82 @@ export function BoletoPayment({ p, token, verify, onDone }: { p: Proposal; token
   return (
     <Card className="p-5 sm:p-6">
       <p className="font-semibold">Pagamento da adesão por boleto</p>
-      {info.online ? <div className="mt-4"><BoletoBox pay={pay} token={token} verify={verify} onDone={onDone} /></div>
+      {info.online ? <div className="mt-4"><BoletoBox p={p} pay={pay} token={token} verify={verify} onDone={onDone} /></div>
         : <Notice tone="warn" className="mt-4" title="Boleto online ainda não disponível">Nossa equipe vai enviar o boleto pelo WhatsApp.</Notice>}
       <p className="mt-3 text-xs text-ink-400">A confirmação do pagamento é automática e pode levar até 3 dias úteis após o pagamento. A 1ª mensalidade é grátis; as próximas chegam por boleto antes de cada vencimento.</p>
     </Card>
   );
 }
 
-/** Depois da contratação: cartão cadastrado (atualização segura) e boletos em aberto (2ª via). */
+/** Depois da contratação: próxima cobrança, pagas e pendentes, cartão (atualização segura), boletos e PIX em aberto, comprovantes. */
 export function BillingCenter({ p, token, verify, onDone }: { p: Proposal; token: string; verify: string; onDone: () => void }) {
-  const toast = useToast(); const [edit, setEdit] = useState(false); const [busy, setBusy] = useState(false);
+  const toast = useToast(); const [edit, setEdit] = useState<null | 'card' | 'tocard'>(null); const [busy, setBusy] = useState(false); const [showPaid, setShowPaid] = useState(false);
   const info = p.sensitive?.payment; const list = p.sensitive?.payments ?? [];
-  if (!info?.selected || info.selected === 'pix') return null;
-  const declined = list.filter((x) => x.kind === 'monthly' && x.status === 'awaiting' && x.last_attempt_status === 'declined');
-  const openBoletos = list.filter((x) => x.method === 'boleto' && x.status === 'awaiting' && x.kind === 'monthly' && x.boleto_line);
+  if (!info?.selected) return null;
+  const today = new Date().toISOString().slice(0, 10);
+  const monthly = list.filter((x) => x.kind === 'monthly');
+  const open = monthly.filter((x) => x.status === 'awaiting').sort((a, b) => (a.due_date ?? '').localeCompare(b.due_date ?? ''));
+  const next = open[0]; const late = open.filter((x) => x.due_date && x.due_date < today);
+  const paid = list.filter((x) => x.status === 'approved');
+  const declined = open.filter((x) => x.last_attempt_status === 'declined');
+  const openBoletos = open.filter((x) => x.method === 'boleto' && x.boleto_line);
+  const openPix = open.filter((x) => x.method === 'pix' && (x.pix_payload || (x.due_date && x.due_date <= today)));
+  const act = async (body: Record<string, unknown>, ok: string) => {
+    setBusy(true);
+    try { await api(`proposal/${token}`, { body: { verify, ...body } }); toast('success', ok); setEdit(null); onDone(); }
+    catch (e: any) { toast('error', e.message); } finally { setBusy(false); }
+  };
   const updateCard = async (card: ReturnType<typeof demoTokenize>) => {
+    if (edit === 'tocard') return act({ action: 'method_change', method: 'cartao', card }, 'Pronto: as próximas mensalidades serão cobradas no cartão.');
     setBusy(true);
     try {
       const r = await api<{ retried: number; approved: number; declined: number }>(`proposal/${token}`, { body: { action: 'card_update', verify, card } });
       toast(r.declined ? 'error' : 'success', r.retried ? `Cartão atualizado. ${r.approved} cobrança(s) aprovada(s)${r.declined ? `, ${r.declined} recusada(s)` : ''}.` : 'Cartão atualizado.');
-      setEdit(false); onDone();
+      setEdit(null); onDone();
     } catch (e: any) { toast('error', e.message); } finally { setBusy(false); }
   };
+  const stat = (label: string, value: string, tone = '') => <div className="rounded-xl bg-ink-850 px-3 py-2.5"><p className="text-xs text-ink-400">{label}</p><p className={cx('font-semibold', tone)}>{value}</p></div>;
   return (
     <Card className="p-5 sm:p-6">
-      <p className="font-semibold">Minhas cobranças</p>
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">Minhas cobranças</p><Badge tone="gray">{PAY_SHORT_LABEL[info.selected]}</Badge></div>
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {stat('Próxima cobrança', next ? `${fmtBRL(next.amount_cents)} · ${fmtDate(next.due_date)}` : monthly.length ? 'Nenhuma pendente' : 'Após a ativação')}
+        {stat('Pagas', `${paid.length} · ${fmtBRL(paid.reduce((s, x) => s + x.amount_cents, 0))}`, 'text-emerald-300')}
+        {stat('Pendentes', String(open.length))}
+        {stat('Em atraso', late.length ? `${late.length} · ${fmtBRL(late.reduce((s, x) => s + x.amount_cents, 0))}` : 'Nenhuma', late.length ? 'text-red-300' : '')}
+      </div>
       {info.selected === 'cartao' && info.card && (
         <div className="mt-4">
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-ink-850 p-4">
             <CreditCard className="size-6 text-gold-400" />
             <div className="flex-1"><p className="font-semibold">{BRAND_LABEL[info.card.brand] ?? 'Cartão'} final {info.card.last4}</p><p className="text-xs text-ink-400">Validade {info.card.exp} · cobrança automática mensal</p></div>
             {info.card.status === 'active' ? <Badge tone="green"><CheckCircle2 className="size-3.5" /> Ativo</Badge> : <Badge tone="red"><AlertTriangle className="size-3.5" /> Atualize o cartão</Badge>}
-            <Button size="sm" variant="dark" onClick={() => setEdit(!edit)}>{edit ? 'Cancelar' : 'Trocar cartão'}</Button>
+            <Button size="sm" variant="dark" onClick={() => setEdit(edit === 'card' ? null : 'card')}>{edit === 'card' ? 'Fechar' : 'Trocar cartão'}</Button>
           </div>
           {declined.length > 0 && <Notice tone="error" className="mt-3" title="Cobrança recusada">{declined.length} mensalidade(s) não aprovada(s) no cartão ({fmtBRL(declined.reduce((s, x) => s + x.amount_cents, 0))}). Atualize o cartão para tentar de novo agora.</Notice>}
-          {edit && <div className="mt-4"><CardForm submitLabel="Salvar novo cartão" busy={busy} onToken={updateCard} /></div>}
+          {edit === 'card' && <div className="mt-4"><CardForm submitLabel="Salvar novo cartão" busy={busy} onToken={updateCard} />
+            {info.can_switch_pix && <button type="button" disabled={busy} onClick={() => { if (confirm('Cancelar a cobrança automática no cartão? As próximas mensalidades passam a ser cobradas por PIX, com o mesmo valor.')) act({ action: 'card_cancel' }, 'Recorrência cancelada. As próximas mensalidades serão por PIX.'); }} className="mt-3 text-sm text-ink-300 underline hover:text-white">Prefiro pagar por PIX (cancelar a cobrança automática no cartão)</button>}</div>}
+        </div>
+      )}
+      {info.selected === 'pix' && (
+        <div className="mt-4 grid gap-3">
+          {openPix.length ? openPix.map((b) => <PixBox key={b.id} pay={b} token={token} verify={verify} onDone={onDone} />) : <p className="text-sm text-ink-300">Nenhum PIX em aberto. O QR Code de cada mês aparece aqui antes do vencimento.</p>}
+          {info.can_switch_card && (edit === 'tocard' ? <div><CardForm submitLabel="Ativar cobrança no cartão" busy={busy} onToken={updateCard} /><button type="button" className="mt-2 text-sm text-ink-300 underline" onClick={() => setEdit(null)}>Continuar no PIX</button></div>
+            : <button type="button" onClick={() => setEdit('tocard')} className="text-left text-sm text-ink-300 underline hover:text-white">Prefiro cobrança automática no cartão (mesmo valor)</button>)}
         </div>
       )}
       {info.selected === 'boleto' && (
         <div className="mt-4 grid gap-3">
-          {openBoletos.length ? openBoletos.map((b) => <BoletoBox key={b.id} pay={b} token={token} verify={verify} onDone={onDone} />) : <p className="text-sm text-ink-300">Nenhum boleto em aberto. Os próximos chegam antes de cada vencimento.</p>}
+          {openBoletos.length ? openBoletos.map((b) => <BoletoBox key={b.id} p={p} pay={b} token={token} verify={verify} onDone={onDone} />) : <p className="text-sm text-ink-300">Nenhum boleto em aberto. Os próximos chegam antes de cada vencimento.</p>}
         </div>
       )}
+      {paid.length > 0 && <div className="mt-4">
+        <button type="button" onClick={() => setShowPaid(!showPaid)} className="text-sm text-gold-300 hover:text-gold-200">{showPaid ? 'Ocultar' : 'Ver'} pagamentos e comprovantes ({paid.length})</button>
+        {showPaid && <ul className="mt-2 divide-y divide-white/5 text-sm">{paid.map((x) => <li key={x.id} className="flex items-center justify-between gap-2 py-2">
+          <span>{x.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${x.installment}`} · {fmtBRL(x.amount_cents)}</span>
+          <Button size="sm" variant="ghost" onClick={() => docPdf('recibo', x, p)} icon={<FileDown className="size-4" />}>Comprovante</Button></li>)}</ul>}
+      </div>}
     </Card>
   );
 }
+const PAY_SHORT_LABEL: Record<string, string> = { cartao: 'Cartão recorrente', boleto: 'Boleto', pix: 'PIX' };

@@ -1,0 +1,14 @@
+{
+ "menu": "Rastrek | OESTE | Início | Clientes e veículos | › | Orçamentos e contratos | › | Operacional | › | Configurações | › | comercial.demo@example.com | Comercial | Sair",
+ "vencimento_no_pix": false,
+ "vencimento_no_boleto": true,
+ "tempo_cadastro_ate_contrato_ms": 11896,
+ "resultado": "Contrato gerado — aguardando aceite do cliente",
+ "whatsapp": "https://wa.me/5577944443322?text=Ol%C3%A1!%20Segue%20sua%20proposta%20Rastrek%20AT-2612-LQH57%3A%20http%3A%2F%2Flocalhost%3A8888%2Fp%2FZ2V7h3C8VPgNMnsL3O0krrA54pYSnSklC-jf1g02glY",
+ "cliques": 21,
+ "/admin/formas-pagamento": "bloqueado",
+ "/admin/pagamentos": "bloqueado",
+ "/admin/precos": "bloqueado",
+ "/admin/usuarios": "bloqueado",
+ "erros": []
+}

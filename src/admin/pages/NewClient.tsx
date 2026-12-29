@@ -74,6 +74,17 @@ export default function NewClient() {
     try { setContract(await api('admin/quote-contract', { auth: true, body: { tenant_id: tenant!.id, quote_id: id } })); } catch (e: any) { setContract({ error: e.message }); }
   };
   useEffect(() => { if (quoteId && tenant) { void reload(); } }, [quoteId, tenant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Cliente existente (ficha do cliente → Adicionar veículos): cadastro já preenchido, começa pelos veículos.
+  const customerId = params.get('cliente');
+  useEffect(() => {
+    if (!customerId || quoteId || !tenant) return;
+    supabase.from('customers').select('*').eq('id', customerId).eq('tenant_id', tenant.id).maybeSingle().then(({ data: c }) => {
+      if (!c) return;
+      const person = Object.fromEntries(Object.keys(EMPTY).map((k) => [k, (c as any)[k] ?? (EMPTY as any)[k]])) as Person;
+      setD({ pt: c.person_type === 'pj' ? 'pj' : 'pf', person, items: [{ category_id: '', quantity: 1, premium: 0 }], term: 12, due: null, step: 1 });
+      setParams({}, { replace: true });
+    });
+  }, [customerId, tenant?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!q) return;
     const s = q.installation_status && !['not_released', 'to_schedule'].includes(q.installation_status) ? 6 : q.contract_status === 'accepted' ? (q.payment_status === 'approved' ? 6 : 5) : 4;
@@ -114,7 +125,7 @@ export default function NewClient() {
     if (d.step === 1 && !items.length) return toast('error', 'Adicione pelo menos um veículo.');
     if (d.step === 1 && items.some((i) => !i.year)) return toast('error', 'Informe o ano de cada linha de veículos (veículos mais novos têm acréscimo na mensalidade).');
     if (d.step === 2 && (!mixed || !mixed.available)) return toast('error', 'Plano indisponível para essa combinação. Ajuste os veículos ou o prazo.');
-    if (d.step === 3 && !d.due) return toast('error', 'Escolha o dia de vencimento.');
+    if (d.step === 3 && (d.pay ?? 'cartao') === 'boleto' && !d.due) return toast('error', 'Escolha o dia de vencimento do boleto.');
     set({ step: d.step + 1 });
   };
   const lookupCep = async (cep: string) => {
@@ -127,7 +138,7 @@ export default function NewClient() {
   const finish = async (id: string, status = 'not_started') => {
     try {
       if (status === 'not_started') await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'request_contract', term: d.term, selection: sel } });
-      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: d.due, payment_method: d.pay ?? 'cartao',
+      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: (d.pay ?? 'cartao') === 'boleto' ? d.due : null, payment_method: d.pay ?? 'cartao',
         person: { ...p, document: onlyDigits(p.document), responsible_document: onlyDigits(p.responsible_document), phone: onlyDigits(p.phone), address_zip: onlyDigits(p.address_zip), birth_date: pj ? null : p.birth_date } } });
       setHold(null); set({ quoteId: undefined }); localStorage.removeItem(key); return true;
     } catch (e: any) { setHold(e.message); return false; }
@@ -259,8 +270,10 @@ export default function NewClient() {
             <p className="text-sm text-ink-300">Forma de pagamento</p>
             <Segmented value={d.pay ?? 'cartao'} onChange={(v) => set({ pay: v as PayMethod })} options={PAY_METHODS.map((m) => ({ value: m, label: PAY_LABEL[m] }))} />
             <p className="text-xs text-ink-400">O valor final de cada forma (ex.: boleto) é recalculado pelo sistema na contratação.</p>
-            <p className="text-sm text-ink-300">Dia de vencimento das mensalidades</p>
-            <div className="flex flex-wrap gap-2">{DUE_DAYS.map((x) => <Button key={x} variant={d.due === x ? 'gold' : 'dark'} onClick={() => set({ due: x })}>Dia {x}</Button>)}</div>
+            {(d.pay ?? 'cartao') === 'boleto' ? <>
+              <p className="text-sm text-ink-300">Dia de vencimento do boleto</p>
+              <div className="flex flex-wrap gap-2">{DUE_DAYS.map((x) => <Button key={x} variant={d.due === x ? 'gold' : 'dark'} onClick={() => set({ due: x })}>Dia {x}</Button>)}</div>
+            </> : <p className="text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo (regra em Financeiro → Formas de pagamento).</p>}
             <div className="rounded-xl bg-white/[0.03] p-4 text-sm">
               <p className="font-semibold">{p.name}</p><p className="text-ink-400">{pj ? 'CNPJ' : 'CPF'} {maskDoc(p.document)} · {p.address_city}/{p.address_state}</p>
               <p className="mt-2">{items.reduce((s, i) => s + i.quantity, 0)} veículo(s), {items.reduce((s, i) => s + i.premium, 0)} Premium · {d.term} meses{mixed && ` · ${fmtBRL(mixed.monthly)}/mês`}</p>

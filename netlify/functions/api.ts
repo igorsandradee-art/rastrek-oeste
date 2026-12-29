@@ -1,5 +1,5 @@
 import type { Context } from '@netlify/functions';
-import { runBilling, simulateBoletoPaid } from './_lib/billing';
+import { runBilling, simulateBoletoPaid, handleWebhook } from './_lib/billing';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
 import { deliverOutbox } from './_lib/email';
 import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview, staffAction, quoteContractPreview, isDemoTenant } from './_lib/quotes';
@@ -132,6 +132,12 @@ async function adminRoute(req: Request, path: string) {
     const asOf = /^\d{4}-\d{2}-\d{2}$/.test(str(body.as_of, 10)) ? str(body.as_of, 10) : undefined;
     return json(await runBilling(tenantId, asOf));
   }
+  if (path === 'admin/billing/method') {
+    // Cancelamento da recorrência no cartão ou troca para PIX (mesmo valor), pela ficha do cliente.
+    await staff(req, tenantId, ['owner', 'financial', 'commercial']);
+    const action = str(body.action, 20) === 'card_cancel' ? 'card_cancel' : 'method_change';
+    return json(await staffAction(tenantId, str(body.quote_id, 40), { action, method: 'pix' }, { ip_hash: ipHash(clientIp(req)), user_agent: req.headers.get('user-agent') ?? '' }));
+  }
   if (path === 'admin/billing/boleto-paid') {
     await staff(req, tenantId, ['owner', 'financial']);
     return json(await simulateBoletoPaid(tenantId, str(body.payment_id, 40)));
@@ -169,7 +175,7 @@ export default async (req: Request, context: Context) => {
   try {
     if (req.method === 'POST') {
       const origin = req.headers.get('origin');
-      if (origin && new URL(origin).host !== url.host && !process.env.ALLOW_CROSS_ORIGIN) throw new HttpError(403, 'Origem não permitida');
+      if (origin && new URL(origin).host !== url.host && !process.env.ALLOW_CROSS_ORIGIN && !path.startsWith('webhooks/')) throw new HttpError(403, 'Origem não permitida');
     }
     const ip = clientIp(req, context?.ip);
     const ih = ipHash(ip);
@@ -202,6 +208,14 @@ export default async (req: Request, context: Context) => {
       await rateLimit(`quote:tel:${tenant.id}:${input.whatsapp}`, 8, 86400);
       const r = await createQuote(tenant, input, { ip_hash: ih, user_agent: ua });
       return json({ token: r.token, code: r.code });
+    }
+
+    // Aviso de pagamento do provedor: autenticado por assinatura HMAC do corpo; cada evento é processado uma única vez.
+    const wh = path.match(/^webhooks\/pagamentos\/([a-z]+)$/);
+    if (wh && req.method === 'POST') {
+      await rateLimit(`webhook:${ih}`, 600, 600);
+      const raw = await req.text(); if (raw.length > 20000) throw new HttpError(413, 'Corpo muito grande');
+      return json(await handleWebhook(wh[1], raw, req.headers.get('x-signature')));
     }
 
     const pm = path.match(/^proposal\/([A-Za-z0-9_-]+)$/);

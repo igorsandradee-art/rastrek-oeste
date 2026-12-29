@@ -1,0 +1,18 @@
+{
+ "cenario": "frota",
+ "token": "8cfnVbn0mZMHcAmvMTVlgeyrAqxpJ6PRi6IjXiwqsOQ",
+ "adesao": 224850,
+ "boleto_line": true,
+ "pix": false,
+ "webhook": {
+  "status": 200,
+  "ok": true,
+  "outcome": "approved"
+ },
+ "dia_vencimento_exibido": true,
+ "confirmacao_ms": 713,
+ "cliques": {
+  "frota": 25
+ },
+ "erros": []
+}

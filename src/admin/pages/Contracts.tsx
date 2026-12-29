@@ -24,7 +24,7 @@ function DemoPdf({ tpl }: { tpl: any }) {
       const r = await api('admin/contract-preview', { auth: true, body: { tenant_id: tenant!.id, template_id: tpl.id, ...o, term: Number(o.term) } });
       setInfo(r);
       const { contractTextPdf } = await import('@/lib/pdf');
-      const doc = await contractTextPdf({ company: company(tenant!.name), title: 'CONTRATO — DEMONSTRAÇÃO', subtitle: `Modelo v${tpl.version} • sem valor contratual`, body: r.text, watermark: 'DEMONSTRAÇÃO — SEM VALOR',
+      const doc = await contractTextPdf({ company: company(tenant!.name), title: 'CONTRATO — DEMONSTRAÇÃO', subtitle: `Modelo v${tpl.version} • sem valor contratual`, body: r.text, watermark: 'DEMONSTRAÇÃO — SEM VALIDADE CONTRATUAL',
         certificate: ['Documento de demonstração gerado com preços reais da tabela e contratante/veículos fictícios.', 'Não houve aceite, assinatura ou cobrança.', `Modelo: v${tpl.version} — ${tpl.name} (${tpl.status})`] });
       await download(doc, `contrato-demonstracao-v${tpl.version}-${o.person}-${o.term}m-${o.scenario}.pdf`);
     } catch (e: any) { toast('error', e.message); } finally { setBusy(false); }

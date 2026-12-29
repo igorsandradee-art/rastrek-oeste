@@ -37,7 +37,10 @@ const Emails = P(() => import('./pages/Operations').then((m) => ({ default: m.Em
 
 /** Painel exclusivo do proprietário. */
 export const ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || 'rastrekoeste@gmail.com').toLowerCase();
-const isAdminEmail = (e?: string | null) => (e ?? '').trim().toLowerCase() === ADMIN_EMAIL;
+/** Contas de funcionários (comercial, financeiro, instalador): só com VITE_STAFF_LOGIN=true. Hoje o painel é exclusivo do proprietário;
+ *  o servidor continua conferindo o papel de cada conta (e, fora da demonstração, o e-mail do proprietário). */
+const STAFF_LOGIN = import.meta.env.VITE_STAFF_LOGIN === 'true';
+const isAdminEmail = (e?: string | null) => STAFF_LOGIN || (e ?? '').trim().toLowerCase() === ADMIN_EMAIL;
 
 type NavItem = { to: string; label: string; icon: any; roles: Role[] };
 const ALL: Role[] = ['owner', 'commercial', 'financial', 'installer'];
@@ -56,9 +59,9 @@ const NAV: { group: string; icon: any; items: NavItem[] }[] = [
     { to: 'validacoes', label: 'Validações de parceiro', icon: BadgeCheck, roles: ['owner', 'commercial'] },
   ] },
   { group: 'Financeiro', icon: Wallet, items: [
-    { to: 'pagamentos', label: 'Pagamentos', icon: Wallet, roles: ['owner', 'financial', 'commercial'] },
+    { to: 'pagamentos', label: 'Pagamentos', icon: Wallet, roles: ['owner', 'financial'] },
     { to: 'formas-pagamento', label: 'Formas de pagamento', icon: CreditCard, roles: ['owner', 'financial'] },
-    { to: 'relatorios', label: 'Relatórios', icon: BarChart3, roles: ['owner', 'financial', 'commercial'] },
+    { to: 'relatorios', label: 'Relatórios', icon: BarChart3, roles: ['owner', 'financial'] },
     { to: 'precos', label: 'Preços e custos', icon: Calculator, roles: ['owner', 'financial'] },
     { to: 'promocoes', label: 'Promoções e descontos', icon: Percent, roles: ['owner'] },
   ] },
@@ -208,6 +211,10 @@ function Shell() {
   );
   const items = NAV.map((g) => ({ ...g, items: g.items.filter((i) => isPlatform || i.roles.includes(tenant.role)) })).filter((g) => g.items.length);
   const home = tenant.role === 'installer' ? 'instalacoes' : '';
+  // Área fora do perfil (endereço digitado): bloqueia a tela; os dados também são protegidos pelo banco (RLS) e pelo servidor.
+  const seg = loc.pathname.replace(/^\/admin\/?/, '').split('/')[0];
+  const navItem = NAV.flatMap((g) => g.items).find((i) => i.to === seg && i.to !== '');
+  const blocked = !isPlatform && ((navItem && !navItem.roles.includes(tenant.role)) || (seg === 'orcamentos' && tenant.role === 'installer'));
   const sidebar = (
     <nav className="flex h-full flex-col gap-6 overflow-y-auto p-4">
       <div className="flex items-center justify-between"><Logo /><button className="rounded-lg p-1.5 lg:hidden" onClick={() => setOpen(false)} aria-label="Fechar menu"><X className="size-5" /></button></div>
@@ -261,7 +268,7 @@ function Shell() {
       </header>
       <main className="mx-auto max-w-7xl p-4 sm:p-6">
         <Suspense fallback={<div className="flex justify-center p-20"><Spinner /></div>}>
-          <Routes>
+          {blocked ? <Notice tone="warn" title="Área não disponível para o seu perfil">Seu acesso ({ROLE_LABEL[tenant.role]}) não inclui esta área. Use o menu ao lado.</Notice> : <Routes>
             <Route index element={home ? <Navigate to={`/admin/${home}`} replace /> : <Dashboard />} />
             <Route path="crm" element={<Crm />} />
             <Route path="orcamentos" element={<Quotes />} />
@@ -289,7 +296,7 @@ function Shell() {
             <Route path="configuracoes" element={<SettingsPage />} />
             <Route path="plataforma" element={isPlatform ? <Platform /> : <Navigate to="/admin" />} />
             <Route path="*" element={<Navigate to="/admin" />} />
-          </Routes>
+          </Routes>}
         </Suspense>
       </main>
     </div>

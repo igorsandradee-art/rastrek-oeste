@@ -1,0 +1,49 @@
+{
+ "dono": {
+  "Rodar cobrança (API)": "200 ok",
+  "Simular baixa de boleto (API)": "409 Cobrança não está em aberto",
+  "Convidar usuário (API)": "500 Erro interno. Tente novamente em instantes.",
+  "Ler custos/margens (quote_financials)": "200 6",
+  "Ler clientes (customers)": "200 6",
+  "Ler pagamentos (payments)": "200 173",
+  "Alterar preço (price_rules)": "204 ",
+  "Cancelar serviço de veículo (RPC)": "não executado (destrutivo; coberto no teste automatizado)",
+  "Agendar instalação (RPC)": "400 Instalação não liberada: pagamento da adesão ainda não aprovado"
+ },
+ "comercial": {
+  "Rodar cobrança (API)": "403 Sem permissão",
+  "Simular baixa de boleto (API)": "403 Sem permissão",
+  "Convidar usuário (API)": "403 Sem permissão",
+  "Ler custos/margens (quote_financials)": "200 0",
+  "Ler clientes (customers)": "200 6",
+  "Ler pagamentos (payments)": "200 173",
+  "Alterar preço (price_rules)": "204 ",
+  "Cancelar serviço de veículo (RPC)": "200 ok",
+  "Agendar instalação (RPC)": "400 Instalação não liberada: pagamento da adesão ainda não aprovado"
+ },
+ "financeiro": {
+  "Rodar cobrança (API)": "200 ok",
+  "Simular baixa de boleto (API)": "409 Cobrança não está em aberto",
+  "Convidar usuário (API)": "403 Sem permissão",
+  "Ler custos/margens (quote_financials)": "200 6",
+  "Ler clientes (customers)": "200 6",
+  "Ler pagamentos (payments)": "200 173",
+  "Alterar preço (price_rules)": "204 ",
+  "Cancelar serviço de veículo (RPC)": "403 permission denied",
+  "Agendar instalação (RPC)": "400 Instalação não liberada: pagamento da adesão ainda não aprovado"
+ },
+ "instalador": {
+  "Rodar cobrança (API)": "403 Sem permissão",
+  "Simular baixa de boleto (API)": "403 Sem permissão",
+  "Convidar usuário (API)": "403 Sem permissão",
+  "Ler custos/margens (quote_financials)": "200 0",
+  "Ler clientes (customers)": "200 0",
+  "Ler pagamentos (payments)": "200 0",
+  "Alterar preço (price_rules)": "204 ",
+  "Cancelar serviço de veículo (RPC)": "403 permission denied",
+  "Agendar instalação (RPC)": "400 Instalação não liberada: pagamento da adesão ainda não aprovado"
+ },
+ "anonimo": {
+  "Ler pagamentos sem login": 403
+ }
+}

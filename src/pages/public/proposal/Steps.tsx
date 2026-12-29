@@ -9,7 +9,7 @@ import { buildPixPayload, normalizePixKey } from '@/shared/pix';
 import { sha256Hex } from '@/shared/contract';
 import { fmtBRL } from '@/shared/money';
 import { firstChargeDate } from '@/shared/billing';
-import { PAY_LABEL, PAY_SHORT, paymentTermsText, type PayMethod } from '@/shared/payments';
+import { PAY_LABEL, PAY_SHORT, paymentTermsText, needsDueDay, type PayMethod } from '@/shared/payments';
 import { PaymentMethodPicker } from './PaymentSteps';
 import type { Proposal } from '@/lib/types';
 
@@ -102,12 +102,12 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
     if (Object.keys(e).length) { toast('error', 'Revise os campos destacados.'); setPhase('dados'); return; }
     if (phase === 'dados') { setPhase('pagamento'); return; }
     if (!method) e.method = 'Escolha a forma de pagamento';
-    if (!dueDay) e.due_day = 'Escolha o dia';
+    if (needsDueDay(method) && !dueDay) e.due_day = 'Escolha o dia';
     setErr(e);
-    if (Object.keys(e).length) { toast('error', 'Escolha a forma de pagamento e o dia de vencimento.'); return; }
+    if (Object.keys(e).length) { toast('error', e.method ? 'Escolha a forma de pagamento.' : 'Escolha o dia de vencimento do boleto.'); return; }
     setBusy(true);
     try {
-      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: dueDay, payment_method: method, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
+      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: needsDueDay(method) ? dueDay : null, payment_method: method, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
         phone: onlyDigits(f.phone), landline: onlyDigits(f.landline), address_zip: onlyDigits(f.address_zip), gender: f.gender || null, birth_date: pj ? null : f.birth_date } } });
       try { localStorage.removeItem(draftKey); } catch { /* ok */ }
       toast('success', 'Dados enviados com sucesso!');
@@ -154,8 +154,8 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
         <p className="mt-1 mb-4 text-sm text-ink-300">Os valores já mostram o preço final de cada forma.</p>
         <PaymentMethodPicker pay={pay} value={method} onChange={(m) => { setMethod(m); setErr(({ method: _m, ...r }) => r); }} error={err.method} />
       </Card>}
-      {phase === 'pagamento' && <Card className="p-5 sm:p-6">
-        <p className="font-semibold">Dia de vencimento das mensalidades</p>
+      {phase === 'pagamento' && needsDueDay(method) && <Card className="p-5 sm:p-6">
+        <p className="font-semibold">Dia de vencimento do boleto</p>
         <p className="mt-1 text-sm text-ink-300">A 1ª mensalidade de cada veículo é grátis.</p>
         <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Dia de vencimento">
           {DUE_DAYS.map((d) => <button key={d} type="button" role="radio" aria-checked={dueDay === d} onClick={() => setDueDay(d)} className={cx('focus-ring h-11 min-w-14 rounded-xl border px-3 text-sm font-semibold transition', dueDay === d ? 'border-gold-500 bg-gold-500 text-black' : 'border-white/10 bg-ink-850 text-ink-100 hover:border-white/25')}>Dia {String(d).padStart(2, '0')}</button>)}
@@ -163,6 +163,7 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
         {err.due_day && <p className="mt-2 text-xs text-red-400">{err.due_day}</p>}
         {firstCharge && <p className="mt-3 text-sm text-ink-300">Se a instalação fosse hoje, a 1ª cobrança venceria em <span className="font-semibold text-white">{new Date(firstCharge + 'T12:00:00').toLocaleDateString('pt-BR')}</span>{dueDay === 30 ? ' (em meses mais curtos, no último dia do mês)' : ''}.</p>}
       </Card>}
+      {phase === 'pagamento' && method && !needsDueDay(method) && <p className="px-1 text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo. A 1ª mensalidade de cada veículo é grátis.</p>}
       {phase === 'pagamento' && chosen && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold-500/30 bg-gold-500/[0.06] px-4 py-3 text-sm" aria-live="polite">
           <span className="text-ink-200">{PAY_SHORT[chosen.method]}: <b className="text-white">{chosen.monthly != null ? fmtBRL(chosen.monthly) : '—'}/mês</b> · adesão <b className="text-white">{chosen.adhesion != null ? fmtBRL(chosen.adhesion) : '—'}</b> · 1ª mensalidade grátis · {p.quote.term_months} meses</span>
@@ -185,7 +186,7 @@ export function PreContractSummary({ p }: { p: Proposal }) {
     ['Plano', p.quote.selected_tier === 'premium' ? 'Premium + guincho' : p.quote.selected_tier === 'mixed' ? `Por veículo: ${t.premiumUnits ?? 0} Premium + guincho, ${p.pricing.totalVehicles - (t.premiumUnits ?? 0)} Essencial` : 'Essencial'], ['Prazo', `${p.quote.term_months} meses`],
     ['Forma de pagamento', p.sensitive?.payment?.selected ? PAY_LABEL[p.sensitive.payment.selected] : 'PIX'],
     ['Adesão (paga após a assinatura)', fmtBRL(t.adhesion)], ['Mensalidade', `${fmtBRL(t.monthly)}/mês`], ['1ª mensalidade', 'Grátis'],
-    ['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : '—'], ['Total do contrato', fmtBRL(t.contractTotal)],
+    ['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : p.sensitive?.payment?.selected ? 'No dia da ativação de cada veículo' : '—'], ['Total do contrato', fmtBRL(t.contractTotal)],
   ];
   return (
     <Card className="p-5 sm:p-6">
@@ -239,7 +240,10 @@ export function PixPayment({ p, token, verify, onDone }: { p: Proposal; token: s
   const pix = p.sensitive?.pix;
   const [qr, setQr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const payload = useMemo(() => (pix && pay ? buildPixPayload({ key: normalizePixKey(pix.key, pix.key_type), name: pix.beneficiary || p.company.name, city: pix.city || p.company.city || 'BRASIL', amountCents: pay.amount_cents, txid: pay.txid ?? undefined }) : null), [pix, pay, p.company]);
+  // Com provedor (cobrança gerada automaticamente): QR Code e Copia e Cola do provedor e baixa automática, sem comprovante.
+  const auto = !!(p.sensitive?.payment?.online && pay?.pix_payload);
+  useEffect(() => { if (!auto) return; const t = setInterval(onDone, 5000); return () => clearInterval(t); }, [auto]); // eslint-disable-line react-hooks/exhaustive-deps
+  const payload = useMemo(() => (pay?.pix_payload ? pay.pix_payload : pix && pay ? buildPixPayload({ key: normalizePixKey(pix.key, pix.key_type), name: pix.beneficiary || p.company.name, city: pix.city || p.company.city || 'BRASIL', amountCents: pay.amount_cents, txid: pay.txid ?? undefined }) : null), [pix, pay, p.company]);
   useEffect(() => { if (payload) QRCode.toDataURL(payload, { margin: 1, width: 360, color: { dark: '#000000', light: '#ffffff' } }).then(setQr); }, [payload]);
   if (!pay) return null;
   const upload = async (file: File) => {
@@ -267,7 +271,7 @@ export function PixPayment({ p, token, verify, onDone }: { p: Proposal; token: s
         <div>
           <p className="text-sm text-ink-300">Valor exato</p>
           <p className="text-4xl font-bold text-gold-400">{fmtBRL(pay.amount_cents)}</p>
-          <p className="mt-1 text-sm text-ink-300">Beneficiário: <span className="text-white">{pix?.beneficiary}</span></p>
+          {!auto && <p className="mt-1 text-sm text-ink-300">Beneficiário: <span className="text-white">{pix?.beneficiary}</span></p>}
           {pay.txid && <p className="text-sm text-ink-300">Identificador: <span className="font-mono text-white">{pay.txid}</span></p>}
           {payload ? (
             <div className="mt-4">
@@ -278,17 +282,17 @@ export function PixPayment({ p, token, verify, onDone }: { p: Proposal; token: s
               </div>
             </div>
           ) : <Notice tone="warn" className="mt-4">A chave PIX ainda não foi configurada. Nossa equipe enviará os dados de pagamento pelo WhatsApp.</Notice>}
-          {pix?.instructions && <p className="mt-3 text-sm text-ink-300">{pix.instructions}</p>}
+          {!auto && pix?.instructions && <p className="mt-3 text-sm text-ink-300">{pix.instructions}</p>}
         </div>
       </div>
-      <div className="mt-6 rounded-2xl border border-dashed border-white/15 p-5 text-center">
+      {auto ? <Notice tone="info" className="mt-6" title="Confirmação automática">Assim que o banco confirmar o PIX, esta página avança sozinha para o agendamento da instalação. Não é preciso enviar comprovante.</Notice> : <div className="mt-6 rounded-2xl border border-dashed border-white/15 p-5 text-center">
         <p className="text-sm text-ink-200">Após pagar, envie o comprovante (PDF, JPG ou PNG, até 5 MB).</p>
         <label className={cx('focus-ring mt-3 inline-flex h-12 cursor-pointer items-center gap-2 rounded-xl bg-gold-500 px-6 font-semibold text-black transition hover:bg-gold-400', busy && 'pointer-events-none opacity-60')}>
           <Upload className="size-4" /> {busy ? 'Enviando…' : 'Enviar comprovante'}
           <input type="file" accept="application/pdf,image/jpeg,image/png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} />
         </label>
         <p className="mt-3 text-xs text-ink-400">O pagamento é confirmado somente após a conferência da entrada do valor em nossa conta.</p>
-      </div>
+      </div>}
     </Card>
   );
 }

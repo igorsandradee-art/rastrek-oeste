@@ -14,6 +14,7 @@ class Query implements PromiseLike<any> {
   upsert(v: any, o?: { onConflict?: string }) { this.mode = 'upsert'; this.payload = v; this.onConflict = o?.onConflict; return this; }
   delete() { this.mode = 'delete'; return this; }
   eq(col: string, val: any) { this.filters.push({ col, op: '=', val }); return this; }
+  neq(col: string, val: any) { this.filters.push({ col, op: '<>', val }); return this; }
   in(col: string, val: any[]) { this.filters.push({ col, op: 'in', val }); return this; }
   gte(col: string, val: any) { this.filters.push({ col, op: '>=', val }); return this; }
   lte(col: string, val: any) { this.filters.push({ col, op: '<=', val }); return this; }
@@ -74,6 +75,12 @@ export function pgSupabase(connectionString: string) {
       try { const r = await pool.query(`select public.${ident(fn)}(${keys.map((k, i) => `${k} => $${i + 1}`).join(',')}) as v`, keys.map((k) => args[k])); return { data: r.rows[0].v, error: null }; }
       catch (e: any) { return { data: null, error: { message: e.message } }; }
     },
+    // Sessões do intermediário local (tests/helpers/localGateway.ts): token = JWT sem assinatura com sub/email.
+    auth: { getUser: async (token: string) => {
+      try { const c = JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString());
+        const u = (await pool.query('select id, email from auth.users where id = $1', [c.sub])).rows[0];
+        return u ? { data: { user: { id: u.id, email: u.email } }, error: null } : { data: { user: null }, error: { message: 'invalid' } };
+      } catch { return { data: { user: null }, error: { message: 'invalid' } }; } } },
     storage: { from: (_b: string) => ({
       createSignedUploadUrl: async (path: string) => ({ data: { token: 'tok', signedUrl: `memory://${path}`, path }, error: null }),
       download: async (path: string) => { const b = files.get(path); return b ? { data: new Blob([new Uint8Array(b)]), error: null } : { data: null, error: { message: 'not found' } }; },

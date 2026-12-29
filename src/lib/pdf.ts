@@ -12,6 +12,8 @@ const GOLD: [number, number, number] = [253, 184, 19];
 const INK: [number, number, number] = [17, 17, 19];
 const GRAY: [number, number, number] = [110, 112, 120];
 const W = 210, M = 14;
+/** Marca obrigatória de todo documento gerado sem contratação real. */
+export const DEMO_MARK = 'DEMONSTRAÇÃO — SEM VALIDADE CONTRATUAL';
 
 async function toPng(src: string, w = 600): Promise<{ data: string; ratio: number } | null> {
   return new Promise((resolve) => {
@@ -238,7 +240,7 @@ export async function contractTextPdf(o: { company: Company; title: string; subt
   o.certificate.forEach((t, i) => doc.text(doc.splitTextToSize(t, TW - 8)[0], M + 4, y + 11 + i * 4.6));
   if (o.watermark) {
     for (let i = 1; i <= doc.getNumberOfPages(); i++) {
-      doc.setPage(i); doc.setTextColor(220, 60, 60); doc.setFont('helvetica', 'bold'); doc.setFontSize(30);
+      doc.setPage(i); doc.setTextColor(220, 60, 60); doc.setFont('helvetica', 'bold'); doc.setFontSize(24);
       doc.saveGraphicsState(); doc.setGState(new (doc as any).GState({ opacity: 0.14 })); doc.text(o.watermark, W / 2, 160, { align: 'center', angle: 35 }); doc.restoreGraphicsState();
     }
   }
@@ -305,4 +307,60 @@ export async function shareOrDownload(doc: jsPDF, filename: string) {
     try { await navigator.share({ files: [file], title: filename }); return; } catch { /* cancelado: faz download */ }
   }
   doc.save(filename);
+}
+
+// ===================== Boleto e comprovante (demonstração) =====================
+const ITF = ['nnwwn', 'wnnnw', 'nwnnw', 'wwnnn', 'nnwnw', 'wnwnn', 'nwwnn', 'nnnww', 'wnnwn', 'nwnwn'];
+/** Código de barras Intercalado 2 de 5 (padrão FEBRABAN, 44 dígitos). */
+function drawItf(doc: jsPDF, digits: string, x: number, y: number, h: number, narrow = 0.26) {
+  const wide = narrow * 3; const bar = (on: boolean, w: number) => { if (on) doc.rect(x, y, w, h, 'F'); x += w; };
+  doc.setFillColor(0, 0, 0);
+  [true, false, true, false].forEach((b) => bar(b, narrow));
+  for (let i = 0; i + 1 < digits.length; i += 2) {
+    const a = ITF[Number(digits[i])], b = ITF[Number(digits[i + 1])];
+    for (let k = 0; k < 5; k++) { bar(true, a[k] === 'w' ? wide : narrow); bar(false, b[k] === 'w' ? wide : narrow); }
+  }
+  bar(true, wide); bar(false, narrow); bar(true, narrow);
+}
+/** Linha digitável (47) → código de barras (44). */
+export const boletoBarcode = (line: string) => { const l = line.replace(/\D/g, ''); return l.length === 47 ? l.slice(0, 4) + l[32] + l.slice(33, 47) + l.slice(4, 9) + l.slice(10, 20) + l.slice(21, 31) : ''; };
+
+interface PayDoc { kind: string; installment: number; amount_cents: number; due_date: string | null; boleto_line?: string | null; txid?: string | null; method?: string; status?: string }
+const brDate = (d: string | null | undefined) => (d ? new Date(d.slice(0, 10) + 'T12:00:00').toLocaleDateString('pt-BR') : '—');
+const what = (p: PayDoc) => (p.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${p.installment}`);
+function demoBand(doc: jsPDF) {
+  doc.setFillColor(220, 60, 60); doc.rect(0, 0, W, 9, 'F'); doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  doc.text(`${DEMO_MARK} — NÃO PAGUE ESTE DOCUMENTO`, W / 2, 6, { align: 'center' });
+}
+
+export async function boletoPdf(company: Company, p: PayDoc, payer: { name: string; document?: string | null }, quoteCode: string) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' }); demoBand(doc);
+  let y = 20; doc.setTextColor(...INK);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(`${company.name} — Boleto ${what(p).toLowerCase()}`, M, y);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...GRAY); doc.text(`Contrato ${quoteCode} • banco 000 (fictício, sem compensação)`, M, (y += 6));
+  y += 6;
+  autoTable(doc, { startY: y, theme: 'grid', styles: { fontSize: 9.5, cellPadding: 2.4 }, headStyles: { fillColor: INK }, margin: { left: M, right: M },
+    body: [['Beneficiário', company.name], ['Pagador', `${payer.name}${payer.document ? ` — ${fmtDoc(payer.document)}` : ''}`], ['Referente a', what(p)], ['Vencimento', brDate(p.due_date)], ['Valor', fmtBRL(p.amount_cents)]],
+    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 40 } } });
+  y = (doc as any).lastAutoTable.finalY + 10;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...INK); doc.text('Linha digitável', M, y);
+  doc.setFont('courier', 'bold'); doc.setFontSize(11.5); doc.text(p.boleto_line ?? '—', M, (y += 6));
+  const bc = boletoBarcode(p.boleto_line ?? '');
+  if (bc) { drawItf(doc, bc, M, y + 6, 13); doc.setFont('courier', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...GRAY); doc.text(bc, M, y + 23); }
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRAY);
+  doc.text(doc.splitTextToSize('Documento gerado no ambiente de demonstração, sem banco emissor real. Na integração bancária, o boleto oficial será emitido pelo banco e a baixa será automática pelo aviso do banco.', W - 2 * M), M, y + 32);
+  return doc;
+}
+
+export async function receiptPdf(company: Company, p: PayDoc & { approved_at?: string | null; provider_ref?: string | null }, payer: { name: string; document?: string | null }, quoteCode: string) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' }); demoBand(doc);
+  doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.text('Comprovante de pagamento', M, 22);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(...GRAY); doc.text(`${company.name} • contrato ${quoteCode}`, M, 28);
+  const label: Record<string, string> = { cartao: 'Cartão de crédito recorrente', boleto: 'Boleto bancário', pix: 'PIX' };
+  autoTable(doc, { startY: 34, theme: 'grid', styles: { fontSize: 10, cellPadding: 2.6 }, margin: { left: M, right: M }, columnStyles: { 0: { fontStyle: 'bold', cellWidth: 50 } },
+    body: [['Pagador', `${payer.name}${payer.document ? ` — ${fmtDoc(payer.document)}` : ''}`], ['Referente a', what(p)], ['Forma de pagamento', label[p.method ?? ''] ?? '—'], ['Valor', fmtBRL(p.amount_cents)],
+      ['Vencimento', brDate(p.due_date)], ['Confirmado em', p.approved_at ? new Date(p.approved_at).toLocaleString('pt-BR', { timeZone: 'America/Bahia' }) : '—'], ['Situação', p.status === 'approved' ? 'Pago (simulação)' : p.status ?? '—'], ['Identificador', p.provider_ref ?? p.txid ?? '—']] });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRAY);
+  doc.text(doc.splitTextToSize('Pagamento confirmado por simulação do provedor no ambiente de demonstração. Não representa recebimento real.', W - 2 * M), M, (doc as any).lastAutoTable.finalY + 8);
+  return doc;
 }

@@ -155,7 +155,7 @@ export default function QuoteDetail() {
               <tbody>
                 {tiers.map((t) => { const p = q.pricing.tiers[t]; const s = snap?.tiers?.[t]; return (
                   <tr key={t} className="border-t border-white/5">
-                    <td className="py-2">{TL[t]} {!p.available && <Badge tone="red">indisponível</Badge>}</td>
+                    <td className="py-2">{TL[t]} {!p.available && <Badge tone="red">indisponível</Badge>}{!p.available && t === 'premium' && <span className="ml-1 text-xs text-ink-400">(mostra os valores do Essencial)</span>}</td>
                     <td className="text-right">{fmtBRL(p.adhesion)}</td><td className="text-right font-semibold">{fmtBRL(p.monthly)}</td><td className="text-right text-ink-400">{fmtBRL(p.convMonthly)}</td><td className="text-right">{fmtBRL(p.contractTotal)}</td>
                     {snap && <><td className={`text-right ${s?.internal?.ok ? 'text-emerald-300' : 'text-red-300'}`}>{fmtBRL(s?.internal?.result)}</td><td className="text-right">{fmtPct(s?.internal?.marginBp ?? 0)}</td><td className="text-right">{s?.internal?.paybackMonths ? `${s.internal.paybackMonths}º mês` : '—'}</td></>}
                   </tr>); })}

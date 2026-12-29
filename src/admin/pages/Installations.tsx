@@ -17,9 +17,12 @@ export default function Installations() {
     q = tab === 'open' ? q.in('status', ['to_schedule', 'scheduled']) : q.eq('status', 'done');
     return q.order('scheduled_date', { ascending: true, nullsFirst: true }).limit(2000);
   }, [tenant?.id, tab]);
+  // Instalador: nome, telefone e código das próprias instalações (função restrita no banco).
+  const [jobs, setJobs] = useState<Record<string, any>>({});
+  useEffect(() => { if (!staff && tenant) supabase.rpc('my_installation_jobs').then((r) => setJobs(Object.fromEntries(((r.data as any[]) ?? []).map((j) => [j.installation_id, j])))); }, [staff, tenant?.id, data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tenant) supabase.from('tenant_members').select('user_id,display_name,email,role').eq('tenant_id', tenant.id).eq('active', true).then((r) => setMembers(r.data ?? [])); }, [tenant?.id]);
   const memberName = (id: string | null) => { const m = members.find((x) => x.user_id === id); return m ? m.display_name || m.email : '—'; };
-  const openDone = async (inst: any) => { const v = await supabase.from('vehicles').select('*').eq('quote_id', inst.quote_id).order('created_at'); setDone({ inst, vehicles: (v.data ?? []).map((x: any) => ({ ...x, imei: x.equipment_imei ?? '', iccid: x.chip_iccid ?? '', line: x.chip_line ?? '', operator: x.chip_operator ?? '', odometer: x.odometer_start == null ? '' : String(x.odometer_start) })) }); setChecklist(inst.checklist ?? {}); };
+  const openDone = async (inst: any) => { const v = await supabase.from('vehicles').select('*').eq('quote_id', inst.quote_id).order('created_at'); setDone({ inst, vehicles: (v.data ?? []).filter((x: any) => x.status !== 'inactive').map((x: any) => ({ ...x, imei: x.equipment_imei ?? '', iccid: x.chip_iccid ?? '', line: x.chip_line ?? '', operator: x.chip_operator ?? '', odometer: x.odometer_start == null ? '' : String(x.odometer_start) })) }); setChecklist(inst.checklist ?? {}); };
   const [checklist, setChecklist] = useState<Record<string, boolean>>({});
   const CHECK: [string, string][] = [['fixacao', 'Equipamento fixado e oculto'], ['ignicao', 'Ignição testada'], ['gps', 'Posição GPS confirmada'], ['bloqueio', 'Bloqueio testado (quando contratado)'], ['plataforma', 'Cadastrado na plataforma oficial Rastrek'], ['cliente', 'Cliente orientado sobre o app']];
   const payloadOf = (v: any) => ({ id: v.id, imei: v.imei.trim(), iccid: v.iccid.trim() || null, line: v.line.trim() || null, operator: v.operator.trim() || null, odometer_start: v.odometer.trim() || null });
@@ -66,6 +69,7 @@ export default function Installations() {
   };
   const cols: Col<any>[] = [
     { key: 'scheduled_date', label: 'Data', value: (r) => r.scheduled_date ?? '', render: (r) => (r.scheduled_date ? `${fmtDate(r.scheduled_date)} ${r.scheduled_time ?? ''}` : 'A agendar') },
+    ...(!staff ? [{ key: 'client', label: 'Cliente', value: (r: any) => jobs[r.id] ? `${jobs[r.id].client_name} · ${jobs[r.id].phone ?? ''} · ${jobs[r.id].quote_code}` : '' }] : []),
     ...(staff ? [{ key: 'client', label: 'Cliente', value: (r: any) => r.quote?.company_name || r.quote?.contact_name || '' }, { key: 'code', label: 'Proposta', value: (r: any) => r.quote?.code ?? '' }] : []),
     { key: 'address', label: 'Endereço', value: (r) => r.address ?? '' },
     { key: 'installer_user_id', label: 'Instalador', value: (r) => memberName(r.installer_user_id) },

@@ -1,0 +1,115 @@
+{
+ "rotinas": [
+  {
+   "data": "2027-01-24",
+   "msg": "Rotina de 24/01/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 0 boleto(s) e 4 PIX gerado(s), 0 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-01-29",
+   "msg": "Rotina de 24/01/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 0 boleto(s) e 4 PIX gerado(s), 0 aviso(s) de inadimplência.\nRotina de 29/01/2027: 2 cobrança(s) no cartão (2 aprovada(s), 0 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-02-23",
+   "msg": "Rotina de 23/02/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 1 boleto(s) e 4 PIX gerado(s), 1 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-02-28",
+   "msg": "Rotina de 23/02/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 1 boleto(s) e 4 PIX gerado(s), 1 aviso(s) de inadimplência.\nRotina de 28/02/2027: 2 cobrança(s) no cartão (0 aprovada(s), 2 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-03-03",
+   "msg": "Rotina de 28/02/2027: 2 cobrança(s) no cartão (0 aprovada(s), 2 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência.\nRotina de 03/03/2027: 2 cobrança(s) no cartão (0 aprovada(s), 2 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 7 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-03-06",
+   "msg": "Rotina de 03/03/2027: 2 cobrança(s) no cartão (0 aprovada(s), 2 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 7 aviso(s) de inadimplência.\nRotina de 06/03/2027: 2 cobrança(s) no cartão (0 aprovada(s), 2 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-03-01",
+   "msg": "Rotina de 01/03/2027: 2 cobrança(s) no cartão (2 aprovada(s), 0 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-03-15",
+   "msg": "Rotina de 01/03/2027: 2 cobrança(s) no cartão (2 aprovada(s), 0 recusada(s)), 0 boleto(s) e 0 PIX gerado(s), 0 aviso(s) de inadimplência.\nRotina de 15/03/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 1 boleto(s) e 0 PIX gerado(s), 4 aviso(s) de inadimplência."
+  },
+  {
+   "data": "2027-04-29",
+   "msg": "Rotina de 15/03/2027: 0 cobrança(s) no cartão (0 aprovada(s), 0 recusada(s)), 1 boleto(s) e 0 PIX gerado(s), 4 aviso(s) de inadimplência.\nRotina de 29/04/2027: 4 cobrança(s) no cartão (4 aprovada(s), 0 recusada(s)), 1 boleto(s) e 8 PIX gerado(s), 11 aviso(s) de inadimplência."
+  }
+ ],
+ "menu": "Rastrek | OESTE | Início | Clientes e veículos | › | Orçamentos e contratos | › | Financeiro | › | Operacional | › | financeiro.demo@example.com | Financeiro | Sair",
+ "baixa_Marcos Misto (fictício)_m2": "approved",
+ "baixa_Paula Pix (fictícia)_m2": "approved",
+ "cartao_apos_3_tentativas": {
+  "status": "past_due",
+  "failed_count": 6
+ },
+ "troca_cartao_msg": "Cartão atualizado.",
+ "inadimplencia": [
+  "Bruno Boleto (fictício) m2 boleto: rescission",
+  "Carla Cartão (fictícia) m3 cartao: notice",
+  "Carla Cartão (fictícia) m3 cartao: notice",
+  "Marcos Misto (fictício) m3 pix: rescission",
+  "Marcos Misto (fictício) m3 pix: rescission",
+  "Marcos Misto (fictício) m3 pix: rescission",
+  "Paula Pix (fictícia) m3 pix: rescission",
+  "Bruno Boleto (fictício) m3 boleto: suspension",
+  "Marcos Misto (fictício) m4 pix: suspension",
+  "Marcos Misto (fictício) m4 pix: suspension",
+  "Marcos Misto (fictício) m4 pix: suspension",
+  "Paula Pix (fictícia) m4 pix: suspension",
+  "Bruno Boleto (fictício) m4 boleto: notice"
+ ],
+ "duplicado": "duplicate_payment",
+ "estorno": "refunded",
+ "evento_repetido": {
+  "assinatura_invalida": 401
+ },
+ "indicadores_mes3": "Receita bruta | R$ 0,00 | pagamentos aprovados no mês | Taxas financeiras | R$ 0,00 | pelas taxas cadastradas abaixo | Custos | R$ 185,00 | operação dos veículos ativos + impostos/comissões | Receita líquida | -R$ 185,00 | Margem | — | Assinaturas ativas | 0 | Pagamentos aprovados | 0 | no mês | Recusados | 0 | aguardando nova tentativa ou novo cartão | Vencidos | 0 | Modalidades | Cartão de crédito recorrente | Preferencial | Oferecer ",
+ "/admin/novo-cliente": "bloqueado",
+ "/admin/usuarios": "bloqueado",
+ "/admin/promocoes": "bloqueado",
+ "situacao": [
+  "Carla Cartão (fictícia) m2 cartao 2027-01-29 approved",
+  "Carla Cartão (fictícia) m2 cartao 2027-01-29 approved",
+  "Marcos Misto (fictício) m2 pix 2027-01-29 approved",
+  "Marcos Misto (fictício) m2 pix 2027-01-29 approved",
+  "Marcos Misto (fictício) m2 pix 2027-01-29 refunded",
+  "Paula Pix (fictícia) m2 pix 2027-01-29 approved",
+  "Bruno Boleto (fictício) m2 boleto 2027-02-15 awaiting rescission",
+  "Carla Cartão (fictícia) m3 cartao 2027-02-28 approved notice",
+  "Carla Cartão (fictícia) m3 cartao 2027-02-28 approved notice",
+  "Marcos Misto (fictício) m3 pix 2027-02-28 awaiting rescission",
+  "Marcos Misto (fictício) m3 pix 2027-02-28 awaiting rescission",
+  "Marcos Misto (fictício) m3 pix 2027-02-28 awaiting rescission",
+  "Paula Pix (fictícia) m3 pix 2027-02-28 awaiting rescission",
+  "Bruno Boleto (fictício) m3 boleto 2027-03-15 awaiting suspension",
+  "Carla Cartão (fictícia) m4 cartao 2027-03-29 approved",
+  "Carla Cartão (fictícia) m4 cartao 2027-03-29 approved",
+  "Marcos Misto (fictício) m4 pix 2027-03-29 awaiting suspension",
+  "Marcos Misto (fictício) m4 pix 2027-03-29 awaiting suspension",
+  "Marcos Misto (fictício) m4 pix 2027-03-29 awaiting suspension",
+  "Paula Pix (fictícia) m4 pix 2027-03-29 awaiting suspension",
+  "Bruno Boleto (fictício) m4 boleto 2027-04-15 awaiting notice",
+  "Carla Cartão (fictícia) m5 cartao 2027-04-29 approved",
+  "Carla Cartão (fictícia) m5 cartao 2027-04-29 approved",
+  "Marcos Misto (fictício) m5 pix 2027-04-29 awaiting",
+  "Marcos Misto (fictício) m5 pix 2027-04-29 awaiting",
+  "Marcos Misto (fictício) m5 pix 2027-04-29 awaiting",
+  "Paula Pix (fictícia) m5 pix 2027-04-29 awaiting",
+  "Bruno Boleto (fictício) m5 boleto 2027-05-15 awaiting",
+  "Carla Cartão (fictícia) m6 cartao 2027-05-29 awaiting",
+  "Carla Cartão (fictícia) m6 cartao 2027-05-29 awaiting",
+  "Marcos Misto (fictício) m6 pix 2027-05-29 awaiting",
+  "Marcos Misto (fictício) m6 pix 2027-05-29 awaiting",
+  "Marcos Misto (fictício) m6 pix 2027-05-29 awaiting",
+  "Paula Pix (fictícia) m6 pix 2027-05-29 awaiting",
+  "Bruno Boleto (fictício) m6 boleto 2027-06-15 awaiting",
+  "Carla Cartão (fictícia) m7 cartao 2027-06-29 awaiting",
+  "Carla Cartão (fictícia) m7 cartao 2027-06-29 awaiting",
+  "Marcos Misto (fictício) m7 pix 2027-06-29 awaiting",
+  "Marcos Misto (fictício) m7 pix 2027-06-29 awaiting",
+  "Marcos Misto (fictício) m7 pix 2027-06-29 awaiting"
+ ],
+ "erros": []
+}

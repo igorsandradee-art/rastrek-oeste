@@ -1,0 +1,18 @@
+{
+ "cenario": "pix",
+ "token": "C2aF67lcnuNKo9Ny3YaBJ9FqMrHlOLfc-cek-UakZzI",
+ "adesao": 14990,
+ "boleto_line": false,
+ "pix": true,
+ "webhook": {
+  "status": 200,
+  "ok": true,
+  "outcome": "approved"
+ },
+ "dia_vencimento_exibido": false,
+ "confirmacao_ms": 2828,
+ "cliques": {
+  "pix": 39
+ },
+ "erros": []
+}

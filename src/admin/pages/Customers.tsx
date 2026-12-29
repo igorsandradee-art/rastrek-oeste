@@ -58,7 +58,7 @@ export default function Customers() {
           <Button variant="ghost" onClick={() => setEdit(null)}>Fechar</Button>{can('owner', 'commercial') && <Button loading={busy} onClick={save}>Salvar</Button>}</>}>
         {edit && <div className="grid gap-4 sm:grid-cols-3">{FIELDS.map((f) => <div key={f.key} className={f.type === 'textarea' ? 'sm:col-span-3' : ''}><FieldInput f={f} value={edit[f.key]} onChange={(v) => setEdit({ ...edit, [f.key]: v })} /></div>)}</div>}
       </Modal>
-      {sheet && <CustomerSheet c={sheet} onClose={() => setSheet(null)} />}
+      {sheet && <CustomerSheet c={sheet} onClose={() => setSheet(null)} onEdit={() => { setEdit({ ...sheet }); setSheet(null); }} />}
     </div>
   );
 }

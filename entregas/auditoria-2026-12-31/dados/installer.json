@@ -1,0 +1,38 @@
+{
+ "menu": "Rastrek | OESTE | Clientes e veículos | › | Operacional | › | Instalações | Estoque | Atendimentos | instalador.demo@example.com | Instalador | Sair",
+ "concluidas": [
+  {
+   "who": "Carla",
+   "toast": "Instalação concluída. Cliente ativado e vencimentos gerados.",
+   "modal_aberto": false,
+   "dlg": null
+  },
+  {
+   "who": "Paula",
+   "toast": "Instalação concluída. Cliente ativado e vencimentos gerados.\nInstalação concluída. Cliente ativado e vencimentos gerados.",
+   "modal_aberto": false,
+   "dlg": null
+  },
+  {
+   "who": "Bruno",
+   "toast": "Instalação concluída. Cliente ativado e vencimentos gerados.\nInstalação concluída. Cliente ativado e vencimentos gerados.",
+   "modal_aberto": false,
+   "dlg": null
+  },
+  {
+   "who": "Marcos",
+   "toast": "Instalação concluída. Cliente ativado e vencimentos gerados.\nInstalação concluída. Cliente ativado e vencimentos gerados.",
+   "modal_aberto": false,
+   "dlg": null
+  }
+ ],
+ "/admin/formas-pagamento": "bloqueado",
+ "/admin/precos": "bloqueado",
+ "/admin/usuarios": "bloqueado",
+ "/admin/clientes": "bloqueado",
+ "/admin/orcamentos": "bloqueado",
+ "cliques": {
+  "instalador": 46
+ },
+ "erros": []
+}

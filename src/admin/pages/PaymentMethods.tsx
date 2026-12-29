@@ -22,12 +22,12 @@ export default function PaymentMethods() {
   const owner = can('owner');
   const [ps, setPs] = useState<PaymentSettings | null>(null); const [dueDays, setDueDays] = useState<number[]>([]);
   const [isDemo, setIsDemo] = useState(false); const [saving, setSaving] = useState(false);
-  const [month, setMonth] = useState(today().slice(0, 7)); const [tab, setTab] = useState<'assinaturas' | 'recusados' | 'vencidos' | 'boletos'>('assinaturas');
+  const [month, setMonth] = useState(today().slice(0, 7)); const [tab, setTab] = useState<'assinaturas' | 'recusados' | 'vencidos' | 'boletos'>('vencidos');
   const [asOf, setAsOf] = useState(today()); const [running, setRunning] = useState(false); const [boleto, setBoleto] = useState<any>(null);
 
   const base = useData(() => supabase.from('tenant_settings').select('payment_settings,due_days').eq('tenant_id', tenant!.id).single(), [tenant?.id]);
   const cats = useData(() => supabase.from('vehicle_categories').select('id,name,premium_enabled,active,pricing_mode,sort').eq('tenant_id', tenant!.id).order('sort'), [tenant?.id]);
-  const pays = useData(() => supabase.from('payments').select('id,quote_id,kind,installment,amount_cents,status,method,due_date,approved_at,simulated,attempts,last_attempt_status,last_attempt_reason,next_retry_at,boleto_line,quote:quotes(code,contact_name,company_name)')
+  const pays = useData(() => supabase.from('payments').select('id,quote_id,kind,installment,amount_cents,status,method,due_date,approved_at,simulated,attempts,last_attempt_status,last_attempt_reason,next_retry_at,boleto_line,pix_payload,dunning_stage,quote:quotes(code,contact_name,company_name)')
     .eq('tenant_id', tenant!.id).limit(10000), [tenant?.id]);
   const subs = useData(() => supabase.from('payment_subscriptions').select('id,quote_id,method,status,provider,card_brand,card_last4,card_exp_month,card_exp_year,failed_count,last_failure_reason,authorized_at,simulated,quote:quotes(code,contact_name,company_name,monthly_total_cents)')
     .eq('tenant_id', tenant!.id).order('created_at', { ascending: false }).limit(2000), [tenant?.id]);
@@ -88,12 +88,12 @@ export default function PaymentMethods() {
     setRunning(true);
     try {
       const r = await api<any>('admin/billing/run', { auth: true, body: { tenant_id: tenant.id, as_of: asOf } });
-      toast(r.declined ? 'error' : 'success', `Rotina de ${fmtDate(r.as_of)}: ${r.charged} cobrança(s) no cartão (${r.approved} aprovada(s), ${r.declined} recusada(s)), ${r.boletos} boleto(s) emitido(s).`);
+      toast(r.declined ? 'error' : 'success', `Rotina de ${fmtDate(r.as_of)}: ${r.charged} cobrança(s) no cartão (${r.approved} aprovada(s), ${r.declined} recusada(s)), ${r.boletos} boleto(s) e ${r.pix ?? 0} PIX gerado(s), ${r.dunning ?? 0} aviso(s) de inadimplência.`);
       pays.reload(); subs.reload();
     } catch (e: any) { toast('error', e.message); } finally { setRunning(false); }
   };
   const payBoleto = async () => {
-    try { await api('admin/billing/boleto-paid', { auth: true, body: { tenant_id: tenant.id, payment_id: boleto.id } }); toast('success', 'Pagamento do boleto confirmado (simulação).'); setBoleto(null); pays.reload(); }
+    try { await api('admin/billing/boleto-paid', { auth: true, body: { tenant_id: tenant.id, payment_id: boleto.id } }); toast('success', 'Pagamento confirmado pelo aviso simulado do banco.'); setBoleto(null); pays.reload(); }
     catch (e: any) { toast('error', e.message); }
   };
 
@@ -119,7 +119,7 @@ export default function PaymentMethods() {
   const now = today();
   const rows = tab === 'recusados' ? real.filter((p) => p.status === 'awaiting' && p.last_attempt_status === 'declined')
     : tab === 'vencidos' ? real.filter((p) => p.status === 'awaiting' && p.kind === 'monthly' && p.due_date && p.due_date.slice(0, 10) < now)
-    : real.filter((p) => p.method === 'boleto' && p.status === 'awaiting' && p.boleto_line);
+    : real.filter((p) => p.status === 'awaiting' && (p.boleto_line || p.pix_payload));
 
   return (
     <div>
@@ -201,11 +201,15 @@ export default function PaymentMethods() {
       )}
 
       <h2 className="mb-3 text-lg font-semibold">Vencimentos e cobrança</h2>
-      <div className="mb-4 grid gap-4 rounded-2xl border border-white/10 bg-ink-900 p-5 lg:grid-cols-[1fr_auto_auto_auto]">
+      <div className="mb-4 grid gap-4 rounded-2xl border border-white/10 bg-ink-900 p-5 lg:grid-cols-4">
         <Field label="Dias de vencimento oferecidos"><div className="flex flex-wrap gap-2">{DUE.map((d) => <button key={d} type="button" aria-pressed={dueDays.includes(d)} onClick={() => setDueDays(dueDays.includes(d) ? dueDays.filter((x) => x !== d) : [...dueDays, d])} className={`h-10 min-w-12 rounded-xl border px-3 text-sm font-semibold ${dueDays.includes(d) ? 'border-gold-500 bg-gold-500 text-black' : 'border-white/10 bg-ink-850'}`}>{String(d).padStart(2, '0')}</button>)}</div></Field>
         <Field label="Boleto emitido (dias antes)"><Input type="number" min={1} max={30} value={ps.boleto_days_before} onChange={(e) => upd({ boleto_days_before: Number(e.target.value) })} className="w-28" /></Field>
         <Field label="Tentativas no cartão"><Input type="number" min={1} max={10} value={ps.retry.max_attempts} onChange={(e) => upd({ retry: { ...ps.retry, max_attempts: Number(e.target.value) } })} className="w-28" /></Field>
         <Field label="Intervalo (dias)"><Input type="number" min={1} max={30} value={ps.retry.interval_days} onChange={(e) => upd({ retry: { ...ps.retry, interval_days: Number(e.target.value) } })} className="w-28" /></Field>
+        <Field label="Vencimento no cartão e PIX" hint="O dia só é escolhido pelo cliente no boleto."><Select value={ps.auto_due_day ?? ''} onChange={(e) => upd({ auto_due_day: e.target.value ? Number(e.target.value) : null })} className="w-56">
+          <option value="">Dia da ativação de cada veículo</option>{DUE.filter((d) => d <= 28).map((d) => <option key={d} value={d}>Todo dia {String(d).padStart(2, '0')}</option>)}</Select></Field>
+        <Field label="Suspensão possível após (dias)" hint="Minuta, cláusula 6.2"><Input type="number" min={2} max={90} value={ps.dunning.suspend_days} onChange={(e) => upd({ dunning: { ...ps.dunning, suspend_days: Number(e.target.value) } })} className="w-28" /></Field>
+        <Field label="Rescisão possível após (dias)" hint="Cláusula 6.3"><Input type="number" min={3} max={365} value={ps.dunning.rescind_days} onChange={(e) => upd({ dunning: { ...ps.dunning, rescind_days: Number(e.target.value) } })} className="w-28" /></Field>
       </div>
       {owner && <div className="mb-10 flex justify-end"><Button loading={saving} onClick={save}>Salvar formas de pagamento</Button></div>}
 
@@ -217,14 +221,14 @@ export default function PaymentMethods() {
           <Button loading={running} onClick={run} icon={<PlayCircle className="size-4" />}>Executar cobrança do dia</Button>
         </div>
       )}
-      <Segmented className="mb-4" value={tab} onChange={setTab} options={[{ value: 'assinaturas', label: `Assinaturas (${allSubs.length})` }, { value: 'recusados', label: 'Recusados' }, { value: 'vencidos', label: 'Vencidos' }, { value: 'boletos', label: 'Boletos em aberto' }]} />
+      <Segmented className="mb-4" value={tab} onChange={setTab} options={[{ value: 'assinaturas', label: `Assinaturas (${allSubs.length})` }, { value: 'recusados', label: 'Recusados' }, { value: 'vencidos', label: 'Vencidos' }, { value: 'boletos', label: 'Boletos e PIX em aberto' }]} />
       {tab === 'assinaturas'
         ? <DataTable rows={allSubs} loading={subs.loading} cols={subCols} exportName="assinaturas" searchKeys={['quote.code', 'quote.contact_name', 'quote.company_name', 'card_last4']} empty="Nenhuma assinatura no cartão ainda." />
         : <DataTable rows={rows} loading={pays.loading} cols={payCols} exportName={tab} onRow={tab === 'boletos' && isDemo ? setBoleto : undefined} searchKeys={['quote.code', 'quote.contact_name', 'quote.company_name']} empty="Nada por aqui." />}
       {boleto && (
-        <Modal open onClose={() => setBoleto(null)} title={`Boleto — ${boleto.quote?.code}`} footer={<Button variant="success" onClick={payBoleto}>Confirmar pagamento (simulação)</Button>}>
+        <Modal open onClose={() => setBoleto(null)} title={`${boleto.pix_payload ? 'PIX' : 'Boleto'} — ${boleto.quote?.code}`} footer={<Button variant="success" onClick={payBoleto}>Confirmar pagamento (simulação)</Button>}>
           <p className="text-sm text-ink-300">{boleto.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${boleto.installment}`} · {fmtBRL(boleto.amount_cents)} · vence {fmtDate(boleto.due_date)}</p>
-          <code className="mt-3 block break-all rounded-xl bg-ink-850 p-3 font-mono text-xs">{boleto.boleto_line}</code>
+          <code className="mt-3 block break-all rounded-xl bg-ink-850 p-3 font-mono text-xs">{boleto.boleto_line ?? boleto.pix_payload}</code>
           <p className="mt-3 text-xs text-ink-400">Na integração real, esta confirmação chega automaticamente pelo aviso do banco.</p>
         </Modal>
       )}

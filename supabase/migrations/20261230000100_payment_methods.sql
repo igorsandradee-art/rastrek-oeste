@@ -148,3 +148,114 @@ begin
   return q.term_months;
 end $$;
 revoke all on function public.bill_vehicle(uuid) from public, anon, authenticated;
+
+-- 8) PIX automático (cobrança gerada pelo provedor: QR Code + Copia e Cola), estorno e régua de inadimplência.
+alter table public.payments add column if not exists pix_payload text;
+alter table public.payments add column if not exists pix_issued_at timestamptz;
+alter table public.payments add column if not exists refunded_at timestamptz;
+alter table public.payments add column if not exists dunning_stage text check (dunning_stage in ('notice','suspension','rescission'));
+alter table public.payments drop constraint if exists payments_status_check;
+alter table public.payments add constraint payments_status_check check (status in ('awaiting','proof_received','in_review','approved','rejected','waived','cancelled','refunded'));
+alter table public.payment_attempts drop constraint if exists payment_attempts_status_check;
+alter table public.payment_attempts add constraint payment_attempts_status_check check (status in ('approved','declined','error','issued','refunded','duplicate'));
+
+-- 9) Avisos do provedor (webhook): cada evento é processado uma única vez (prevenção de duplicidade).
+create table if not exists public.payment_webhook_events (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid references public.tenants(id) on delete cascade,
+  provider text not null check (provider in ('demo','efi')),
+  event_id text not null,
+  type text not null,
+  payment_id uuid references public.payments(id) on delete set null,
+  outcome text not null,
+  simulated boolean not null default true,
+  received_at timestamptz not null default now(),
+  unique (provider, event_id)
+);
+alter table public.payment_webhook_events enable row level security;
+revoke all on public.payment_webhook_events from anon, authenticated;
+grant select on public.payment_webhook_events to authenticated;
+drop policy if exists ro_pwe_sel on public.payment_webhook_events;
+create policy ro_pwe_sel on public.payment_webhook_events for select to authenticated using (public.has_role(tenant_id, '{owner,financial}'));
+
+-- 10) Estorno confirmado pelo provedor (somente o servidor; simulação só na empresa de demonstração).
+create or replace function public.gateway_refund_payment(p_payment uuid, p_ref text, p_simulated boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.payments; v_demo boolean; v_live boolean;
+begin
+  select * into v from public.payments where id = p_payment for update;
+  if not found then raise exception 'Pagamento não encontrado'; end if;
+  if v.status = 'refunded' then return; end if;
+  if v.status <> 'approved' then raise exception 'Somente pagamentos aprovados podem ser estornados'; end if;
+  select is_demo into v_demo from public.tenants where id = v.tenant_id;
+  select coalesce((payment_settings->>'gateway_live')::boolean, false) into v_live from public.tenant_settings where tenant_id = v.tenant_id;
+  if coalesce(p_simulated, true) and not coalesce(v_demo, false) then raise exception 'Estorno simulado só é permitido na empresa de demonstração'; end if;
+  if not coalesce(p_simulated, true) and not v_live then raise exception 'Recebimento automático não habilitado'; end if;
+  perform set_config('app.bypass', 'on', true);
+  update public.payments set status = 'refunded', refunded_at = now() where id = p_payment;
+  perform set_config('app.bypass', 'off', true);
+  perform public.log_event(v.quote_id, 'payment_refunded',
+    case when coalesce(p_simulated, true) then 'Estorno confirmado pelo provedor (SIMULAÇÃO)' else 'Estorno confirmado pelo provedor' end,
+    jsonb_build_object('payment_id', p_payment, 'kind', v.kind, 'installment', v.installment, 'provider_ref', p_ref));
+end $$;
+revoke all on function public.gateway_refund_payment(uuid, text, boolean) from public, anon, authenticated;
+
+-- 11) Ficha do cliente: cancelamento de serviço por veículo e devolução do equipamento em comodato.
+alter table public.vehicles add column if not exists cancelled_at timestamptz;
+alter table public.vehicles add column if not exists cancel_reason text;
+alter table public.vehicles add column if not exists equipment_returned_at timestamptz;
+
+create or replace function public.staff_cancel_vehicle(p_vehicle uuid, p_reason text, p_returned boolean)
+returns int language plpgsql security definer set search_path = public as $$
+declare v public.vehicles; n int;
+begin
+  select * into v from public.vehicles where id = p_vehicle for update;
+  if not found then raise exception 'Veículo não encontrado'; end if;
+  if not public.has_role(v.tenant_id, '{owner,commercial}') then raise exception 'permission denied' using errcode = '42501'; end if;
+  if v.status = 'inactive' then raise exception 'Serviço já cancelado'; end if;
+  if length(coalesce(trim(p_reason), '')) < 3 then raise exception 'Informe o motivo do cancelamento'; end if;
+  perform set_config('app.bypass', 'on', true);
+  -- Somente parcelas futuras em aberto são canceladas; as vencidas continuam devidas.
+  update public.payments set status = 'cancelled', notes = coalesce(notes, '') || ' — cancelada com o serviço'
+   where vehicle_id = v.id and kind = 'monthly' and status = 'awaiting' and due_date >= current_date;
+  get diagnostics n = row_count;
+  perform set_config('app.bypass', 'off', true);
+  update public.vehicles set status = 'inactive', cancelled_at = now(), cancel_reason = left(trim(p_reason), 300),
+    equipment_returned_at = case when p_returned then now() else equipment_returned_at end where id = v.id;
+  if p_returned then
+    update public.equipment_stock set status = 'returned', updated_at = now() where tenant_id = v.tenant_id and vehicle_id = v.id;
+  end if;
+  if v.quote_id is not null then perform public.log_event(v.quote_id, 'vehicle_cancelled',
+    'Serviço cancelado: ' || coalesce(v.plate, v.nickname, v.id::text) || ' (' || left(trim(p_reason), 120) || '); ' || n || ' mensalidade(s) futura(s) cancelada(s); equipamento ' ||
+    case when p_returned then 'devolvido' else 'em comodato, devolução pendente' end, null); end if;
+  return n;
+end $$;
+revoke all on function public.staff_cancel_vehicle(uuid, text, boolean) from public, anon;
+grant execute on function public.staff_cancel_vehicle(uuid, text, boolean) to authenticated;
+
+create or replace function public.staff_equipment_return(p_vehicle uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.vehicles;
+begin
+  select * into v from public.vehicles where id = p_vehicle for update;
+  if not found then raise exception 'Veículo não encontrado'; end if;
+  if not public.has_role(v.tenant_id, '{owner,commercial,installer}') then raise exception 'permission denied' using errcode = '42501'; end if;
+  if v.status <> 'inactive' then raise exception 'Cancele o serviço antes de registrar a devolução'; end if;
+  if v.equipment_returned_at is not null then return; end if;
+  update public.vehicles set equipment_returned_at = now() where id = v.id;
+  update public.equipment_stock set status = 'returned', updated_at = now() where tenant_id = v.tenant_id and vehicle_id = v.id;
+  if v.quote_id is not null then perform public.log_event(v.quote_id, 'equipment_returned', 'Equipamento devolvido: ' || coalesce(v.plate, v.nickname, v.id::text), null); end if;
+end $$;
+revoke all on function public.staff_equipment_return(uuid) from public, anon;
+grant execute on function public.staff_equipment_return(uuid) to authenticated;
+
+-- 12) Agenda do instalador: somente nome, telefone e código das instalações atribuídas a ele (sem acesso ao cadastro completo).
+create or replace function public.my_installation_jobs()
+returns table (installation_id uuid, client_name text, phone text, quote_code text)
+language sql stable security definer set search_path = public as $$
+  select i.id, coalesce(nullif(q.company_name, ''), q.contact_name), q.whatsapp, q.code
+  from public.installations i join public.quotes q on q.id = i.quote_id
+  where i.installer_user_id = auth.uid() and public.has_role(i.tenant_id, '{installer}') and i.status in ('to_schedule','scheduled')
+$$;
+revoke all on function public.my_installation_jobs() from public, anon;
+grant execute on function public.my_installation_jobs() to authenticated;

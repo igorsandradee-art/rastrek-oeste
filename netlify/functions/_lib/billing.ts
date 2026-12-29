@@ -1,6 +1,8 @@
 // Cobrança recorrente: cartão (token do provedor), boleto e confirmação de pagamentos.
 // Provedores: "demo" (empresa de demonstração, nada é movimentado) e "efi" (interface preparada, NÃO conectada).
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { db, HttpError, must, randomCode, logEvent, notify } from './core';
+import { buildPixPayload } from '../../../src/shared/pix';
 import { normalizePaymentSettings, BRAND_LABEL, type PaymentSettings } from '../../../src/shared/payments';
 import { fmtBRL } from '../../../src/shared/money';
 
@@ -13,6 +15,8 @@ export interface PaymentGateway {
   chargeCard(token: string, amountCents: number, description: string): Promise<ChargeResult>;
   /** Emite um boleto (ou a 2ª via) com vencimento e pagador. */
   issueBoleto(amountCents: number, dueDate: string, payer: { name: string; document: string }): Promise<BoletoResult>;
+  /** Gera a cobrança PIX (QR Code + Copia e Cola) com identificador próprio (txid) para baixa automática. Não é débito automático. */
+  issuePix(amountCents: number, txid: string, description: string): Promise<{ payload: string; ref: string }>;
 }
 
 const DEMO_TOKEN = /^demo_(ok|decline)_[a-z0-9]{8,64}$/;
@@ -32,6 +36,10 @@ export const demoGateway: PaymentGateway = {
     const line = `${n.slice(0, 5)}.${n.slice(5, 10)} ${n.slice(10, 15)}.${n.slice(15, 21)} ${n.slice(21, 26)}.${n.slice(26, 32)} ${n.slice(32, 33)} ${n.slice(33)}`;
     return { line, ref: `SIM-${randomCode(10)}` };
   },
+  async issuePix(amount, txid, description) {
+    // Chave fictícia em domínio reservado (.invalid): o código não pode ser pago em nenhum banco.
+    return { payload: buildPixPayload({ key: 'pix-demonstracao@rastrek.invalid', name: 'DEMONSTRACAO SEM VALOR', city: 'IBOTIRAMA', amountCents: amount, txid, description }), ref: `SIM-${txid}` };
+  },
 };
 
 /**
@@ -44,6 +52,7 @@ export const efiGateway: PaymentGateway = {
   name: 'efi', simulated: false,
   async chargeCard() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
   async issueBoleto() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
+  async issuePix() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
 };
 
 export async function tenantIsDemo(tenantId: string) {
@@ -142,6 +151,8 @@ export async function updateCard(q: any, card: CardInput) {
   if (!cur) throw new HttpError(409, 'Nenhum cartão cadastrado nesta contratação');
   const sub = await saveCard(q, card, gw);
   await logEvent(q.tenant_id, q.id, 'card_updated', `Cartão atualizado: ${BRAND_LABEL[card.brand]} final ${card.last4}`, { last4: card.last4 });
+  // Cartão novo: as mensalidades recusadas voltam a ter o ciclo completo de tentativas (inclusive as que esgotaram as tentativas no cartão antigo).
+  must(await sb.from('payments').update({ attempts: 0, next_retry_at: null }).eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').eq('method', 'cartao').in('last_attempt_status', ['declined', 'error']));
   const asOf = today();
   const due = (must(await sb.from('payments').select('*').eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').lte('due_date', asOf)) as any[])
     .filter((p) => p.last_attempt_status === 'declined' || p.last_attempt_status === 'error');
@@ -169,6 +180,45 @@ export async function issueBoleto(q: any, pay: any, gw: PaymentGateway) {
   return { line: r.line, due_date: vencido ? addDays(today(), 2) : due };
 }
 
+/** Gera (ou reapresenta) a cobrança PIX de uma parcela: QR Code e Copia e Cola com txid próprio para a baixa automática. */
+export async function issuePix(pay: any, gw: PaymentGateway) {
+  if (pay.pix_payload && pay.status === 'awaiting') return { payload: pay.pix_payload as string };
+  const txid = (pay.txid || `RK${String(pay.id).replace(/-/g, '')}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 25);
+  const r = await gw.issuePix(Number(pay.amount_cents), txid, pay.kind === 'adhesion' ? 'Adesao Rastrek' : `Mensalidade ${pay.installment}`);
+  must(await db().from('payments').update({ method: 'pix', pix_payload: r.payload, pix_issued_at: new Date().toISOString(), provider_ref: r.ref, txid }).eq('id', pay.id));
+  must(await db().from('payment_attempts').insert({ tenant_id: pay.tenant_id, payment_id: pay.id, method: 'pix', amount_cents: Number(pay.amount_cents), status: 'issued', provider_ref: r.ref, simulated: gw.simulated }));
+  await logEvent(pay.tenant_id, pay.quote_id, 'pix_issued', `Cobrança PIX gerada — ${pay.kind === 'adhesion' ? 'adesão' : `mensalidade ${pay.installment}`} ${fmtBRL(Number(pay.amount_cents))}${gw.simulated ? ' (SIMULAÇÃO)' : ''}`, { payment_id: pay.id }, 'system');
+  return { payload: r.payload };
+}
+
+/** Cobrança automática da adesão logo após o aceite, em qualquer modalidade (cartão: aguardando a autorização do cartão). */
+export async function issueAdhesion(q: any, pay: any) {
+  let gw: PaymentGateway; try { gw = await gatewayFor(q.tenant_id); } catch { return null; } // sem provedor: conferência manual
+  if (pay.method === 'boleto') return issueBoleto(q, pay, gw);
+  if (pay.method === 'pix') return issuePix(pay, gw);
+  return null;
+}
+
+const DUNNING_LABEL = { notice: 'aviso de atraso', suspension: 'serviço apto à suspensão (cláusula 6.2, com comunicação prévia)', rescission: 'rescisão possível (cláusula 6.3, mediante notificação)' } as const;
+/** Régua de inadimplência (minuta V3, cláusula 6): registra o estágio e avisa a equipe. Não bloqueia o veículo (6.5) nem rescinde sozinha. */
+async function dunning(tenantId: string, ps: PaymentSettings, asOf: string) {
+  const late = must(await db().from('payments').select('id,tenant_id,quote_id,kind,installment,amount_cents,due_date,dunning_stage').eq('tenant_id', tenantId).eq('status', 'awaiting')
+    .lt('due_date', addDays(asOf, -ps.dunning.notice_days + 1)).limit(5000)) as any[];
+  const order = ['notice', 'suspension', 'rescission'] as const; let changed = 0;
+  for (const p of late) {
+    const days = Math.round((Date.parse(asOf) - Date.parse(dateOf(p.due_date)!)) / 86400000);
+    const stage = days >= ps.dunning.rescind_days ? 'rescission' : days >= ps.dunning.suspend_days ? 'suspension' : days >= ps.dunning.notice_days ? 'notice' : null;
+    if (!stage || (p.dunning_stage && order.indexOf(p.dunning_stage) >= order.indexOf(stage))) continue;
+    must(await db().from('payments').update({ dunning_stage: stage }).eq('id', p.id)); changed++;
+    const what = p.kind === 'adhesion' ? 'adesão' : `mensalidade ${p.installment}`;
+    await logEvent(tenantId, p.quote_id, `dunning_${stage}`, `Inadimplência: ${what} ${fmtBRL(Number(p.amount_cents))} com ${days} dia(s) de atraso — ${DUNNING_LABEL[stage]}`, { payment_id: p.id, days }, 'system');
+    if (stage !== 'notice') await notify(tenantId, 'payment_overdue', stage === 'suspension' ? 'Inadimplência: suspensão possível' : 'Inadimplência: rescisão possível',
+      `${what} vencida há ${days} dias (${fmtBRL(Number(p.amount_cents))}). ${DUNNING_LABEL[stage]}.`, `/admin/orcamentos/${p.quote_id}`);
+    if (stage === 'suspension') must(await db().from('payment_subscriptions').update({ status: 'past_due', updated_at: new Date().toISOString() }).eq('quote_id', p.quote_id).neq('status', 'cancelled'));
+  }
+  return changed;
+}
+
 /** Rotina diária: cobra no cartão as parcelas vencidas (respeitando as novas tentativas) e emite os boletos do período. */
 export async function runBilling(tenantId: string, asOf = today()) {
   const sb = db(); const gw = await gatewayFor(tenantId); const ps = await paymentSettings(tenantId);
@@ -176,10 +226,11 @@ export async function runBilling(tenantId: string, asOf = today()) {
     .lte('due_date', addDays(asOf, ps.boleto_days_before)).order('due_date').limit(5000)) as any[];
   const card = open.filter((p) => p.method === 'cartao' && dateOf(p.due_date)! <= asOf && Number(p.attempts) < ps.retry.max_attempts && (!p.next_retry_at || dateOf(p.next_retry_at)! <= asOf));
   const boleto = open.filter((p) => p.method === 'boleto' && !p.boleto_line);
+  const pix = open.filter((p) => p.method === 'pix' && !p.pix_payload);
   const quoteIds = [...new Set([...card, ...boleto].map((p) => p.quote_id))];
   const subs = quoteIds.length ? (must(await sb.from('payment_subscriptions').select('*').in('quote_id', quoteIds)) as any[]) : [];
   const quotes = quoteIds.length ? (must(await sb.from('quotes').select('id,tenant_id,code,contact_name,company_name,customer_id').in('id', quoteIds)) as any[]) : [];
-  const out = { as_of: asOf, charged: 0, approved: 0, declined: 0, boletos: 0, skipped: 0, simulated: gw.simulated };
+  const out = { as_of: asOf, charged: 0, approved: 0, declined: 0, boletos: 0, pix: 0, skipped: 0, dunning: 0, simulated: gw.simulated };
   for (const p of card) {
     const sub = subs.find((s) => s.quote_id === p.quote_id);
     if (!sub?.card_token || sub.status === 'cancelled') { out.skipped++; continue; }
@@ -188,15 +239,97 @@ export async function runBilling(tenantId: string, asOf = today()) {
     Object.assign(sub, (await sb.from('payment_subscriptions').select('*').eq('id', sub.id).single()).data);
   }
   for (const p of boleto) { await issueBoleto(quotes.find((x) => x.id === p.quote_id), p, gw); out.boletos++; }
+  for (const p of pix) { await issuePix(p, gw); out.pix++; }
+  out.dunning = await dunning(tenantId, ps, asOf);
   return out;
 }
 
-/** Demonstração: simula o aviso do banco de que um boleto foi pago. */
+/** Demonstração (painel): simula o aviso do banco de que um boleto ou PIX foi pago — passa pelo mesmo processamento do webhook. */
 export async function simulateBoletoPaid(tenantId: string, paymentId: string) {
-  const gw = await gatewayFor(tenantId);
-  const p = (await db().from('payments').select('*').eq('id', paymentId).eq('tenant_id', tenantId).maybeSingle()).data as any;
-  if (!p || p.method !== 'boleto' || p.status !== 'awaiting' || !p.boleto_line) throw new HttpError(409, 'Boleto não está em aberto');
-  must(await db().from('payment_attempts').insert({ tenant_id: tenantId, payment_id: p.id, method: 'boleto', amount_cents: Number(p.amount_cents), status: 'approved', provider_ref: p.provider_ref, simulated: gw.simulated }));
-  await confirm(gw, p.id, p.provider_ref ?? `SIM-${randomCode(10)}`);
-  return { ok: true };
+  await gatewayFor(tenantId);
+  const p = (await db().from('payments').select('id,provider_ref,amount_cents,method,status,boleto_line,pix_payload').eq('id', paymentId).eq('tenant_id', tenantId).maybeSingle()).data as any;
+  if (!p || !['boleto', 'pix'].includes(p.method) || p.status !== 'awaiting' || !(p.boleto_line || p.pix_payload)) throw new HttpError(409, 'Cobrança não está em aberto');
+  return processProviderEvent('demo', { id: `painel-${randomCode(12)}`, type: 'payment.approved', provider_ref: p.provider_ref, amount_cents: Number(p.amount_cents) });
+}
+
+// ===================== Avisos do provedor (webhook) =====================
+export interface ProviderEvent { id: string; type: 'payment.approved' | 'payment.refunded' | 'payment.failed'; provider_ref?: string; amount_cents?: number; reason?: string }
+const secretFor = (provider: string) => (provider === 'demo' ? process.env.PAYMENT_WEBHOOK_SECRET_DEMO : process.env.PAYMENT_WEBHOOK_SECRET_EFI) ?? '';
+export const signWebhook = (secret: string, raw: string) => createHmac('sha256', secret).update(raw).digest('hex');
+
+/** Webhook autenticado: assinatura HMAC-SHA256 do corpo (cabeçalho x-signature). Sem segredo configurado, recusa tudo. */
+export async function handleWebhook(provider: string, raw: string, signature: string | null) {
+  if (provider !== 'demo' && provider !== 'efi') throw new HttpError(404, 'Provedor desconhecido');
+  if (provider === 'efi') throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada');
+  const secret = secretFor(provider);
+  if (!secret) throw new HttpError(503, 'Webhook não configurado');
+  const want = Buffer.from(signWebhook(secret, raw)); const got = Buffer.from(String(signature ?? '').replace(/^sha256=/, ''));
+  if (want.length !== got.length || !timingSafeEqual(want, got)) throw new HttpError(401, 'Assinatura inválida');
+  let ev: any; try { ev = JSON.parse(raw); } catch { throw new HttpError(400, 'Corpo inválido'); }
+  if (typeof ev?.id !== 'string' || !ev.id || !['payment.approved', 'payment.refunded', 'payment.failed'].includes(ev.type)) throw new HttpError(422, 'Evento inválido');
+  return processProviderEvent(provider, ev);
+}
+
+/** Processa um aviso do provedor uma única vez; o valor precisa conferir com a cobrança. */
+export async function processProviderEvent(provider: 'demo' | 'efi', ev: ProviderEvent) {
+  const sb = db();
+  const pay = ev.provider_ref ? (await sb.from('payments').select('*').eq('provider_ref', String(ev.provider_ref).slice(0, 80)).limit(1).maybeSingle()).data as any : null;
+  if (!pay) throw new HttpError(404, 'Cobrança não encontrada');
+  const gw = await gatewayFor(pay.tenant_id); // demo: somente empresa de demonstração
+  if (gw.name !== provider) throw new HttpError(403, 'Provedor não corresponde à empresa');
+  const ins = await sb.from('payment_webhook_events').insert({ tenant_id: pay.tenant_id, provider, event_id: String(ev.id).slice(0, 120), type: ev.type, payment_id: pay.id, outcome: 'processing', simulated: gw.simulated });
+  if (ins.error) { if (ins.error.code === '23505') return { ok: true, duplicate_event: true }; throw new HttpError(500, ins.error.message); }
+  const done = async (outcome: string) => { must(await sb.from('payment_webhook_events').update({ outcome }).eq('provider', provider).eq('event_id', String(ev.id).slice(0, 120))); return { ok: true, outcome }; };
+  if (ev.amount_cents != null && Number(ev.amount_cents) !== Number(pay.amount_cents)) {
+    await notify(pay.tenant_id, 'payment_mismatch', 'Aviso de pagamento com valor diferente', `Cobrança ${fmtBRL(Number(pay.amount_cents))}, aviso ${fmtBRL(Number(ev.amount_cents))}. Conferir manualmente.`, `/admin/orcamentos/${pay.quote_id}`);
+    return done('amount_mismatch');
+  }
+  if (ev.type === 'payment.approved') {
+    if (pay.status === 'approved') { // pago duas vezes (ex.: boleto e PIX da mesma parcela): não confirma de novo, avisa para estorno
+      must(await sb.from('payment_attempts').insert({ tenant_id: pay.tenant_id, payment_id: pay.id, method: pay.method ?? 'pix', amount_cents: Number(pay.amount_cents), status: 'duplicate', provider_ref: pay.provider_ref, simulated: gw.simulated }));
+      await notify(pay.tenant_id, 'payment_duplicate', 'Pagamento em duplicidade', `Parcela já paga recebeu novo pagamento (${fmtBRL(Number(pay.amount_cents))}). Avaliar estorno.`, `/admin/orcamentos/${pay.quote_id}`);
+      return done('duplicate_payment');
+    }
+    if (pay.status !== 'awaiting') return done(`ignored_${pay.status}`);
+    must(await sb.from('payment_attempts').insert({ tenant_id: pay.tenant_id, payment_id: pay.id, method: pay.method ?? 'pix', amount_cents: Number(pay.amount_cents), status: 'approved', provider_ref: pay.provider_ref, simulated: gw.simulated }));
+    await confirm(gw, pay.id, pay.provider_ref);
+    return done('approved');
+  }
+  if (ev.type === 'payment.refunded') {
+    const r = await sb.rpc('gateway_refund_payment', { p_payment: pay.id, p_ref: pay.provider_ref, p_simulated: gw.simulated });
+    if (r.error) return done('refund_rejected');
+    must(await sb.from('payment_attempts').insert({ tenant_id: pay.tenant_id, payment_id: pay.id, method: pay.method ?? 'pix', amount_cents: Number(pay.amount_cents), status: 'refunded', provider_ref: pay.provider_ref, simulated: gw.simulated }));
+    await notify(pay.tenant_id, 'payment_refunded', 'Estorno confirmado', `${pay.kind === 'adhesion' ? 'Adesão' : `Mensalidade ${pay.installment}`} de ${fmtBRL(Number(pay.amount_cents))} estornada.`, `/admin/orcamentos/${pay.quote_id}`);
+    return done('refunded');
+  }
+  must(await sb.from('payments').update({ last_attempt_status: 'declined', last_attempt_at: new Date().toISOString(), last_attempt_reason: String(ev.reason ?? 'Pagamento não concluído').slice(0, 200) }).eq('id', pay.id));
+  return done('failed_recorded');
+}
+
+// ===================== Recorrência: cancelamento e troca de forma =====================
+/** Cartão e PIX têm o mesmo preço quando nenhuma regra de diferença se aplica a eles. */
+const samePrice = (ps: PaymentSettings, a: string, b: string) => !ps.rules.some((r) => (r.method === a || r.method === b) && r.value !== 0);
+
+/** Troca segura da forma de pagamento das mensalidades futuras (somente entre formas de mesmo preço; boleto com preço diferente exige a equipe). */
+export async function changeMethod(q: any, to: 'cartao' | 'pix', card: CardInput | null, by: 'cliente' | 'equipe') {
+  const sb = db(); const gw = await gatewayFor(q.tenant_id); const ps = await paymentSettings(q.tenant_id);
+  const from = q.payment_method;
+  if (from === to) throw new HttpError(409, 'Esta já é a forma de pagamento atual');
+  if (!['cartao', 'pix'].includes(from) || !samePrice(ps, from, to)) throw new HttpError(409, 'Esta troca muda o valor da mensalidade. Fale com a equipe Rastrek.');
+  if (!ps.methods[to].enabled) throw new HttpError(409, 'Forma de pagamento indisponível');
+  if (to === 'cartao') {
+    if (!card) throw new HttpError(422, 'Informe o cartão');
+    const sub = await saveCard(q, card, gw);
+    must(await sb.from('payment_subscriptions').update({ status: 'active', authorized_at: new Date().toISOString(), failed_count: 0 }).eq('id', sub.id));
+  } else must(await sb.from('payment_subscriptions').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('quote_id', q.id));
+  const open = must(await sb.from('payments').update({ method: to, pix_payload: null, attempts: 0, next_retry_at: null }).eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').select('id')) as any[];
+  must(await sb.from('quotes').update({ payment_method: to }).eq('id', q.id));
+  await logEvent(q.tenant_id, q.id, 'payment_method_changed', `Forma de pagamento alterada (${by}): ${from === 'cartao' ? 'cartão' : 'PIX'} → ${to === 'cartao' ? 'cartão' : 'PIX'}; ${open.length} mensalidade(s) futura(s) atualizada(s), mesmo valor${gw.simulated ? ' — SIMULAÇÃO' : ''}`, { from, to }, by === 'cliente' ? 'client' : 'staff');
+  return { ok: true, updated: open.length };
+}
+
+/** Cancelamento da recorrência no cartão: as mensalidades futuras passam a ser cobradas por PIX (mesmo valor). */
+export async function cancelCardRecurrence(q: any, by: 'cliente' | 'equipe') {
+  if (q.payment_method !== 'cartao') throw new HttpError(409, 'Não há recorrência no cartão');
+  return changeMethod(q, 'pix', null, by);
 }

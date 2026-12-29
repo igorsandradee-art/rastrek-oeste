@@ -1,0 +1,226 @@
+[
+ {
+  "nome": "Moto 2015 (PF)",
+  "term": 12,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 12990,
+   "cartao_pix": 4490,
+   "boleto": 4990
+  },
+  "premium": {
+   "adesao": 14990,
+   "cartao_pix": 6990,
+   "boleto": 7490
+  }
+ },
+ {
+  "nome": "Moto 2015 (PF)",
+  "term": 24,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 12990,
+   "cartao_pix": 3790,
+   "boleto": 4290
+  },
+  "premium": {
+   "adesao": 14990,
+   "cartao_pix": 6290,
+   "boleto": 6790
+  }
+ },
+ {
+  "nome": "Carro 0 km 2026 (PF)",
+  "term": 12,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 13990,
+   "cartao_pix": 5990,
+   "boleto": 6490
+  },
+  "premium": {
+   "adesao": 15990,
+   "cartao_pix": 8490,
+   "boleto": 8990
+  }
+ },
+ {
+  "nome": "Carro 0 km 2026 (PF)",
+  "term": 24,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 13990,
+   "cartao_pix": 5290,
+   "boleto": 5790
+  },
+  "premium": {
+   "adesao": 15990,
+   "cartao_pix": 7790,
+   "boleto": 8290
+  }
+ },
+ {
+  "nome": "Caminhonete 2021 (PF)",
+  "term": 12,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 14990,
+   "cartao_pix": 5990,
+   "boleto": 6490
+  },
+  "premium": {
+   "adesao": 16990,
+   "cartao_pix": 8490,
+   "boleto": 8990
+  }
+ },
+ {
+  "nome": "Caminhonete 2021 (PF)",
+  "term": 24,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 14990,
+   "cartao_pix": 5290,
+   "boleto": 5790
+  },
+  "premium": {
+   "adesao": 16990,
+   "cartao_pix": 7790,
+   "boleto": 8290
+  }
+ },
+ {
+  "nome": "SUV 2014 (PF)",
+  "term": 12,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 14990,
+   "cartao_pix": 5490,
+   "boleto": 5990
+  },
+  "premium": {
+   "adesao": 16990,
+   "cartao_pix": 7990,
+   "boleto": 8490
+  }
+ },
+ {
+  "nome": "SUV 2014 (PF)",
+  "term": 24,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 14990,
+   "cartao_pix": 4790,
+   "boleto": 5290
+  },
+  "premium": {
+   "adesao": 16990,
+   "cartao_pix": 7290,
+   "boleto": 7790
+  }
+ },
+ {
+  "nome": "Caminhão 2018 (PJ)",
+  "term": 12,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 19990,
+   "cartao_pix": 15000,
+   "boleto": 15500
+  },
+  "premium": {
+   "indisponivel": "premium_unavailable"
+  }
+ },
+ {
+  "nome": "Caminhão 2018 (PJ)",
+  "term": 24,
+  "veiculos": 1,
+  "essencial": {
+   "adesao": 19990,
+   "cartao_pix": 13990,
+   "boleto": 14490
+  },
+  "premium": {
+   "indisponivel": "premium_unavailable"
+  }
+ },
+ {
+  "nome": "Carro 2019 + moto 2023 (PF)",
+  "term": 12,
+  "veiculos": 2,
+  "essencial": {
+   "adesao": 26980,
+   "cartao_pix": 9980,
+   "boleto": 10980
+  },
+  "premium": {
+   "adesao": 30980,
+   "cartao_pix": 14980,
+   "boleto": 15980
+  }
+ },
+ {
+  "nome": "Carro 2019 + moto 2023 (PF)",
+  "term": 24,
+  "veiculos": 2,
+  "essencial": {
+   "adesao": 26980,
+   "cartao_pix": 8580,
+   "boleto": 9580
+  },
+  "premium": {
+   "adesao": 30980,
+   "cartao_pix": 13580,
+   "boleto": 14580
+  }
+ },
+ {
+  "nome": "Frota 15 caminhões 2019 (PJ)",
+  "term": 12,
+  "veiculos": 15,
+  "essencial": {
+   "adesao": 224850,
+   "cartao_pix": 122850,
+   "boleto": 130350
+  },
+  "premium": {
+   "indisponivel": "premium_unavailable"
+  }
+ },
+ {
+  "nome": "Frota 15 caminhões 2019 (PJ)",
+  "term": 24,
+  "veiculos": 15,
+  "essencial": {
+   "adesao": 224850,
+   "cartao_pix": 113850,
+   "boleto": 121350
+  },
+  "premium": {
+   "indisponivel": "premium_unavailable"
+  }
+ },
+ {
+  "nome": "Frota 300 veículos: 200 carros, 80 motos, 20 caminhões (PJ)",
+  "term": 12,
+  "veiculos": 300,
+  "essencial": {
+   "indisponivel": "fleet_custom"
+  },
+  "premium": {
+   "indisponivel": "fleet_custom"
+  }
+ },
+ {
+  "nome": "Frota 300 veículos: 200 carros, 80 motos, 20 caminhões (PJ)",
+  "term": 24,
+  "veiculos": 300,
+  "essencial": {
+   "indisponivel": "fleet_custom"
+  },
+  "premium": {
+   "indisponivel": "fleet_custom"
+  }
+ }
+]

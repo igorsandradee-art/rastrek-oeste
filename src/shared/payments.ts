@@ -19,6 +19,10 @@ export interface PaymentSettings {
   retry: { max_attempts: number; interval_days: number };
   /** Emissão do boleto: dias antes do vencimento. */
   boleto_days_before: number;
+  /** Cartão e PIX: vencimento definido automaticamente. null = dia da ativação de cada veículo; número = dia fixo. */
+  auto_due_day: number | null;
+  /** Inadimplência (minuta V3, cláusula 6): aviso, suspensão (6.2: 15 dias) e rescisão possível (6.3: 60 dias). */
+  dunning: { notice_days: number; suspend_days: number; rescind_days: number };
   /** Provedor: 'none' (sem integração), 'efi' (preparado, não conectado). */
   gateway: 'none' | 'efi';
 }
@@ -30,8 +34,13 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   rules_approved: false,
   retry: { max_attempts: 3, interval_days: 3 },
   boleto_days_before: 5,
+  auto_due_day: null,
+  dunning: { notice_days: 1, suspend_days: 15, rescind_days: 60 },
   gateway: 'none',
 };
+
+/** Somente o boleto pede ao cliente a escolha do dia de vencimento. */
+export const needsDueDay = (m: string | null | undefined) => m === 'boleto';
 
 const int = (v: unknown, d: number, min = 0, max = 1e9) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
 
@@ -51,6 +60,9 @@ export function normalizePaymentSettings(raw: any): PaymentSettings {
     preferred, methods, rules, rules_approved: r.rules_approved === true,
     retry: { max_attempts: int(r.retry?.max_attempts, d.retry.max_attempts, 1, 10), interval_days: int(r.retry?.interval_days, d.retry.interval_days, 1, 30) },
     boleto_days_before: int(r.boleto_days_before, d.boleto_days_before, 1, 30),
+    auto_due_day: r.auto_due_day == null || r.auto_due_day === '' ? null : int(r.auto_due_day, 10, 1, 28),
+    dunning: { notice_days: int(r.dunning?.notice_days, d.dunning.notice_days, 1, 30), suspend_days: int(r.dunning?.suspend_days, d.dunning.suspend_days, 2, 90),
+      rescind_days: int(r.dunning?.rescind_days, d.dunning.rescind_days, 3, 365) },
     gateway: r.gateway === 'efi' ? 'efi' : 'none',
   };
 }
@@ -124,9 +136,9 @@ export function demoTokenize(input: { number: string; holder: string; exp_month:
 
 /** Texto das condições de cobrança registrado na proposta e no contrato. */
 export function paymentTermsText(method: PayMethod, dueDay: number | null, term: number) {
-  const due = dueDay ? `vencimento todo dia ${String(dueDay).padStart(2, '0')}` : 'vencimento no dia escolhido';
+  const due = dueDay ? `vencimento todo dia ${String(dueDay).padStart(2, '0')}` : method === 'boleto' ? 'vencimento no dia escolhido' : 'vencimento mensal no dia da ativação de cada veículo';
   const base = `1ª mensalidade grátis por veículo; mensalidades seguintes cobradas individualmente por veículo ativado, ${due}, até completar ${term} meses`;
   if (method === 'cartao') return `Cartão de crédito recorrente: adesão cobrada no cartão após o aceite; ${base}, debitadas mês a mês no cartão autorizado (sem cobrança antecipada das mensalidades). Recusas são tentadas novamente e o cartão pode ser atualizado pelo link da proposta.`;
   if (method === 'boleto') return `Boleto bancário: adesão por boleto após o aceite; ${base}, com boleto mensal emitido antes de cada vencimento e segunda via pelo link da proposta.`;
-  return `PIX: adesão por PIX após o aceite; ${base}.`;
+  return `PIX: cobrança da adesão gerada automaticamente após o aceite (QR Code e PIX Copia e Cola); ${base}, com uma cobrança PIX gerada antes de cada vencimento (não é débito automático: o pagamento é feito pelo cliente).`;
 }

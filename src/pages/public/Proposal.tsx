@@ -205,7 +205,7 @@ export default function ProposalPage() {
     catch { toast('error', 'Não foi possível gerar o PDF.'); } finally { setBusy(null); }
   };
   const contractPdf = async () => {
-    try { const { contractPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await contractPdf(p, DEMO || p.contracting !== 'real' ? 'DEMONSTRAÇÃO — SEM VALOR' : undefined), `Contrato-${q.code}.pdf`); }
+    try { const { contractPdf, shareOrDownload } = await import('@/lib/pdf'); await shareOrDownload(await contractPdf(p, DEMO || p.contracting !== 'real' ? 'DEMONSTRAÇÃO — SEM VALIDADE CONTRATUAL' : undefined), `Contrato-${q.code}.pdf`); }
     catch { toast('error', 'Não foi possível gerar o PDF do contrato.'); }
   };
   const share = async () => {

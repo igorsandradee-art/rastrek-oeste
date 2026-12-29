@@ -1,0 +1,8 @@
+{
+ "frota": "Frota aprovada em 29/12/2026, 15:31",
+ "agenda": "\nData\tCliente\tProposta\tEndereço\tInstalador\tStatus\t\n31/12/2026 09:00\tCarla Cartão (fictícia)\tAT-2612-7EDTP\tRua Fictícia 100, Centro, Ibotirama/BA\tIvan Instalador\tAgendada\t\nAgendar\nInstalar / concluir\n\n31/12/2026 09:00\tBruno Boleto (fictício)\tAT-2612-B5MAU\tRua Fictícia 200, Centro, Ibotirama/BA\tIvan Instalador\tAgendada\t\nAgendar\nInstalar / concluir\n\n31/12/2026 09:00\tPaula Pix (fictícia)\tAT-2612-R4R47\tRua Fictícia 200, Centro, Ibotirama/BA\tIvan Instalador\tAgendada\t\nAgendar\nInstalar / concluir\n\n31/12/2026 09:00\tMarcos Misto (fictício)\tAT-2612-SXLG9\tRua Fictícia 200, Centro, Ibotirama/BA\tIvan Instal",
+ "cliques": {
+  "dono_agenda": 21
+ },
+ "erros": []
+}
