@@ -62,20 +62,35 @@ Você pediu: *"Garantir que a gratuidade inicial seja respeitada também na data
 
 **Nenhuma alternativa foi implementada.** Hoje o sistema mostra ao cliente: *"A data da 1ª parcela na fatura segue as regras do seu cartão"*. 
 
-**Decisão do dono (29/12/2026): confirmar primeiro com o Banco Efí.** Nada foi alterado no sistema. O cartão parcelado continua indisponível para a empresa real até a confirmação. Com a resposta do banco, escolhe-se entre a opção 1 (carência, se existir) e a opção 2 (autorizar na ativação).
+**Decisão do dono (29/12/2026), registrada e aguardando a etapa de integração bancária:**
+1. **Prioridade:** parcelamento integral das mensalidades no cartão **antes da instalação**, com **carência na 1ª parcela**, condicionado à disponibilidade no Banco Efí.
+2. **Adesão:** pagamento independente e **obrigatório antes** das demais etapas financeiras (já é assim no sistema).
+3. **Gratuidade:** os primeiros 30 dias são gratuitos **a partir da ativação individual de cada veículo** (já é assim nas mensalidades por veículo).
+4. **Instalação por cartão:** só depois da adesão confirmada **e** do parcelado autorizado (já é assim; testado).
+5. **Se o Efí não permitir carência ou 11x/23x:** **nenhuma alternativa será implementada automaticamente**. Serão apresentadas as possibilidades, taxas, riscos e impactos financeiros para aprovação do dono.
+6. **Boleto e PIX** continuam como alternativas.
+7. Banco não integrado, nenhuma cobrança real, contratação real bloqueada.
 
-**Perguntas para levar ao Banco Efí** (por escrito, de preferência no contrato ou na proposta comercial):
-1. A conta aceita **venda parcelada lojista** no cartão em **11x e 23x**? Qual o máximo de parcelas, e ele varia por bandeira ou emissor?
-2. Existe **carência na 1ª parcela**, ou seja, é possível definir que a 1ª parcela só entre na fatura depois de 30 a 45 dias da autorização? Se não existir, em quantos dias a 1ª parcela costuma entrar?
-3. O valor total da compra **ocupa o limite inteiro** do cartão do cliente no momento da autorização?
-4. Quais as **taxas** (MDR) do parcelado em 11x e 23x, e a **taxa fixa** por transação?
-5. **Repasse:** o lojista recebe parcela a parcela (a cada 30 dias) ou pode antecipar? Com qual custo?
-6. O **estorno parcial** de uma compra parcelada é permitido (ex.: cancelar 1 veículo)? Como ele aparece na fatura do cliente: reduz as últimas parcelas ou gera crédito?
-7. Há **parcela mínima** em reais?
-8. A API oferece **tokenização do cartão** (sem guardar número nem CVV) e **aviso automático (webhook) assinado** para aprovação, recusa, estorno e contestação?
-9. Qual a **validade de uma pré-autorização** e se ela pode ser capturada parcelada? (Só como ponte de poucos dias; não será usada como garantia do contrato.)
+Nada foi alterado no código por esta decisão: o sistema já segue os itens 2, 3, 4, 6 e 7, e os itens 1 e 5 dependem da resposta do banco. O cartão parcelado continua indisponível para a empresa real até lá.
 
-Quando você tiver as respostas, basta preencher o *Máximo de parcelas* e as taxas em *Formas de pagamento* e me informar o resto. A integração só será feita com a sua autorização.
+**Ponto de atenção para a resposta do banco (impacto da carência):** o parcelado é **um por contrato**, mas a gratuidade conta **por veículo**. Com vários veículos instalados em datas diferentes, uma única carência só alinha a 1ª parcela com uma das ativações. Se o banco oferecer carência, a opção será apresentada com esta escolha: carência contada a partir da última instalação prevista (nenhum veículo paga antes do fim do seu mês grátis), ou um parcelado por veículo (mais autorizações no cartão do cliente).
+
+**Mensagem do dono para o Banco Efí** (a enviar por ele, pelo canal comercial do banco; nada foi enviado daqui):
+
+> Olá! Estou desenvolvendo um sistema de contratação online de rastreamento veicular para minha empresa, Rastrek Oeste, e pretendo utilizar a API do Banco Efí para automatizar os pagamentos. Trabalhamos com contratos de 12 e 24 meses, adesão paga separadamente e primeira mensalidade gratuita. Preciso esclarecer algumas dúvidas:
+> 1. É possível realizar vendas no cartão em 11x e 23x, comprometendo o limite integral do cliente?
+> 2. É possível programar a primeira parcela para depois de 30 dias da instalação?
+> 3. Quais são as taxas de cartão por quantidade de parcelas?
+> 4. O recebimento ocorre integralmente ou mensalmente? Existe antecipação de recebíveis e quais são suas taxas?
+> 5. É possível realizar estorno parcial de uma venda parcelada?
+> 6. A API permite tokenização segura do cartão?
+> 7. A API disponibiliza webhooks para confirmação automática de pagamentos, recusas e estornos?
+> 8. É possível automatizar a emissão mensal de boletos e cobranças PIX, incluindo PIX Automático?
+> 9. Existe ambiente de homologação gratuito para testar todas essas funcionalidades antes de iniciar operações reais?
+>
+> Gostaria também de receber a tabela de taxas comerciais, informações sobre eventuais mensalidades e a documentação técnica para integração. Obrigado!
+
+Quando as respostas chegarem: preencher *Máximo de parcelas* e taxas em *Formas de pagamento* e seguir para a etapa de integração bancária, que só será feita com autorização do dono.
 
 ### 0.4 Capacidades do Banco Efí pendentes de confirmação (nada foi presumido)
 
@@ -343,7 +358,7 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 
 ## 14. Pendências e bloqueios
 
-0. **Levar ao Banco Efí as perguntas da seção 0.3** (decisão do dono em 29/12/2026). Com as respostas, escolher entre carência e autorizar na ativação.
+0. **Aguardando a resposta do Banco Efí** à mensagem da seção 0.3 (decisão do dono em 29/12/2026: parcelado integral antes da instalação, com carência na 1ª parcela; sem alternativa automática se o banco não permitir).
 0b. **Revisão jurídica:** a cláusula de parcelamento no cartão (anexo) e o aditivo de troca de forma depois do aceite.
 1. **Migração `20261230000100` não aplicada em produção.** Precisa da sua autorização, junto com a publicação.
 2. **Netlify bloqueado:** nada publicado.
