@@ -100,34 +100,29 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
   ip_hash?: string; user_agent?: string; manual?: { user_id: string; manualDiscountBp?: number; overrides?: ManualOverride[]; marginOverride?: boolean; notes?: string };
 }) {
   const sb = db();
-  const cfg = await loadPricingConfig(tenant.id);
+  const needPartners = input.partner_link === 'none' ? [] : input.partner_link === 'combo' ? ['xgs', 'marte'] : [input.partner_link];
+  const modelIds = input.items.map((i) => i.model_id).filter(Boolean) as string[];
+  const brandIds = input.items.map((i) => i.brand_id).filter(Boolean) as string[];
+  const empty = Promise.resolve({ data: [] as any[], error: null });
+  const [cfg, models, brands, actPartners, offer] = await Promise.all([
+    loadPricingConfig(tenant.id),
+    modelIds.length ? sb.from('vehicle_models').select('id,name,brand_id,category_id,image_url').eq('tenant_id', tenant.id).in('id', modelIds) : empty,
+    brandIds.length ? sb.from('vehicle_brands').select('id,name').eq('tenant_id', tenant.id).in('id', brandIds) : empty,
+    needPartners.length ? sb.from('partners').select('slug').eq('tenant_id', tenant.id).eq('active', true).in('slug', needPartners) : empty,
+    input.partner_offer_id && needPartners.length ? sb.from('partner_offers').select('name').eq('tenant_id', tenant.id).eq('id', input.partner_offer_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ]);
   const s = cfg.settings;
   // Somente categorias ativas aceitam novas propostas (inativas ficam preservadas, mas fora da venda).
   const catIds = new Set(cfg.categories.filter((c: any) => c.active !== false).map((c) => c.id));
   if (input.items.some((i) => !catIds.has(i.category_id))) throw new HttpError(422, 'Categoria de veículo inválida');
   const term = cfg.allowedTerms.includes(input.term) ? input.term : s.default_term;
 
-  // Catálogo: valida modelo/marca e resolve imagem
-  const modelIds = input.items.map((i) => i.model_id).filter(Boolean) as string[];
-  const brandIds = input.items.map((i) => i.brand_id).filter(Boolean) as string[];
-  const [models, brands] = await Promise.all([
-    modelIds.length ? sb.from('vehicle_models').select('id,name,brand_id,category_id,image_url').eq('tenant_id', tenant.id).in('id', modelIds) : { data: [], error: null },
-    brandIds.length ? sb.from('vehicle_brands').select('id,name').eq('tenant_id', tenant.id).in('id', brandIds) : { data: [], error: null },
-  ]);
   const mMap = new Map((must(models as any) as any[]).map((m) => [m.id, m]));
   const bMap = new Map((must(brands as any) as any[]).map((b) => [b.id, b]));
 
   // Parceria só é aceita se o(s) parceiro(s) estiver(em) ativo(s) — ex.: Marte Track desativada não gera novas propostas.
-  if (input.partner_link !== 'none') {
-    const need = input.partner_link === 'combo' ? ['xgs', 'marte'] : [input.partner_link];
-    const act = must(await sb.from('partners').select('slug').eq('tenant_id', tenant.id).eq('active', true).in('slug', need)) as any[];
-    if (act.length !== need.length) throw new HttpError(422, 'Parceria indisponível para novas contratações');
-  }
-  let offerLabel: string | null = null;
-  if (input.partner_offer_id && input.partner_link !== 'none') {
-    const o = await sb.from('partner_offers').select('name').eq('tenant_id', tenant.id).eq('id', input.partner_offer_id).maybeSingle();
-    offerLabel = o.data?.name ?? null;
-  }
+  if (needPartners.length && (must(actPartners as any) as any[]).length !== needPartners.length) throw new HttpError(422, 'Parceria indisponível para novas contratações');
+  const offerLabel: string | null = (offer as any).data?.name ?? null;
 
   const channel = channelFor(input.partner_link);
   const keyed = input.items.map((it, idx) => ({ ...it, key: `i${idx}` }));
@@ -179,16 +174,20 @@ export async function createQuote(tenant: Tenant, input: CreateQuoteInput, meta:
       sort: idx,
     };
   });
-  must(await sb.from('quote_items').insert(items), 'Falha ao salvar veículos do orçamento');
-  must(await sb.from('quote_financials').insert({
-    quote_id: quote.id, tenant_id: tenant.id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
-    snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: new Date().toISOString() },
-  }), 'Falha ao salvar análise financeira');
-
-  await logEvent(tenant.id, quote.id, 'created', meta.manual ? 'Proposta manual criada pela equipe' : 'Orçamento gerado pelo simulador', { ref: input.ref }, meta.manual ? 'staff' : 'client', meta.manual?.user_id);
+  // Gravações independentes em paralelo (o banco fica em outra região: cada ida e volta custa ~150 ms).
   const who = input.company_name || input.contact_name;
-  await notify(tenant.id, custom ? 'custom_quote' : 'new_quote', custom ? 'Orçamento para análise personalizada' : 'Novo orçamento',
-    `${who} — ${pr.totalVehicles} veículo(s) — ${quote.code}`, `/admin/orcamentos/${quote.id}`);
+  const [ins, fin] = await Promise.all([
+    sb.from('quote_items').insert(items),
+    sb.from('quote_financials').insert({
+      quote_id: quote.id, tenant_id: tenant.id, margin_ok: pr.tiers.essencial.internal.ok || pr.tiers.premium.internal.ok,
+      snapshot: { result: pr, costs: cfg.costs, minMarginCents: cfg.minMarginCents, computedAt: new Date().toISOString() },
+    }),
+    logEvent(tenant.id, quote.id, 'created', meta.manual ? 'Proposta manual criada pela equipe' : 'Orçamento gerado pelo simulador', { ref: input.ref }, meta.manual ? 'staff' : 'client', meta.manual?.user_id),
+    notify(tenant.id, custom ? 'custom_quote' : 'new_quote', custom ? 'Orçamento para análise personalizada' : 'Novo orçamento',
+      `${who} — ${pr.totalVehicles} veículo(s) — ${quote.code}`, `/admin/orcamentos/${quote.id}`),
+  ]);
+  must(ins as any, 'Falha ao salvar veículos do orçamento');
+  must(fin as any, 'Falha ao salvar análise financeira');
   return { token, code: quote.code, id: quote.id };
 }
 
