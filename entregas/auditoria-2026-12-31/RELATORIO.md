@@ -1,4 +1,5 @@
 # Rastrek Oeste — Auditoria completa, simplificação e automação
+# + Alteração definitiva do modelo de pagamento (adesão independente e cartão parcelado)
 
 Data: 29/12/2026 · Ramo: `claude/tender-johnson-ncrdp2`
 
@@ -16,6 +17,80 @@ Data: 29/12/2026 · Ramo: `claude/tender-johnson-ncrdp2`
 
 ---
 
+## 0. Novo modelo de pagamento (alteração definitiva)
+
+Substitui a regra anterior de cartão recorrente. Tudo abaixo foi feito e testado **somente na empresa de demonstração**, com valores e cartões fictícios.
+
+### 0.1 Como ficou
+
+**Fluxo:** Orçamento → Cadastro → Escolha das formas de pagamento → Conferência e aceite → Pagamento da adesão → Confirmação → Autorização do parcelado (só se escolheu cartão nas mensalidades) → Instalação → Ativação.
+
+| Parte | Formas | Como funciona |
+|---|---|---|
+| **Adesão** (cobrança independente) | PIX · Boleto bancário · Cartão de crédito à vista | Gerada sozinha após o aceite. A confirmação vem do aviso do banco (servidor), nunca da tela. Pode ser de forma diferente das mensalidades. |
+| **Mensalidades no cartão** | Cartão de crédito parcelado | Uma única compra parcelada: **total = mensalidade × (prazo − 1)**. A adesão e a 1ª mensalidade (grátis) ficam fora. Contrato de 24 m = **23x**; de 12 m = **11x**. O limite do cartão é comprometido pelo total e o cliente paga só a parcela mensal na fatura. **Nenhuma cobrança recorrente** é feita depois. |
+| **Mensalidades no boleto** | Boleto bancário | Automático, emitido 5 dias antes. **Só aqui o cliente escolhe o dia de vencimento.** |
+| **Mensalidades no PIX** | PIX | Automático, no dia da ativação de cada veículo. |
+
+- **Antes de autorizar**, a tela mostra o número de parcelas, o valor de cada uma e o **limite necessário no cartão** (captura `05` na escolha e `09` na autorização).
+- **Pré-autorização temporária não é usada** como garantia do contrato: a operação é uma compra parcelada aprovada.
+- **Sem limite ou cartão recusado:** o cliente pode tentar outro cartão ou passar as mensalidades para boleto ou PIX na mesma tela (capturas `09b`, `20-limite-insuficiente`). Esse caso fica registrado como **aditivo pendente de revisão jurídica**, porque muda a forma aceita no contrato.
+- **Instalação** só é liberada depois de autorizado o parcelado (ou depois da troca para boleto/PIX).
+- **Cancelamento de um veículo:** as parcelas futuras daquele veículo deixam de valer e o sistema calcula o **estorno no cartão** (mensalidade do veículo × parcelas restantes). O financeiro processa uma única vez (capturas `70`, `71`). Uma 2ª tentativa é recusada ("Nenhum estorno pendente").
+- **Preços:** nenhum preço aprovado mudou. A diferença por forma continua configurável (boleto +R$ 5,00 por veículo, aprovada em 29/12/2026).
+- **Cartão:** só token, bandeira e 4 últimos dígitos. Ninguém do painel consegue ler o token (permissão por coluna; teste na seção 6).
+- **Duplicidade:** só 1 parcelado ativo por contrato (índice único no banco). Uma 2ª autorização é recusada (409). Um aviso do banco repetido não gera receita em dobro.
+
+### 0.2 Painel financeiro (*Formas de pagamento*)
+
+Separado em: **adesões recebidas**, **mensalidades recebidas** (boleto/PIX e repasse do cartão), **autorizado no cartão** (com o aviso "não é caixa"), **parcelas** (quantidade e valor), **repasse previsto do cartão** (próxima data e valor), **taxas financeiras**, **recebido × a receber**, **receita líquida** e **estornos e cancelamentos**. O valor autorizado **nunca** entra como recebido: entra só o repasse de cada parcela, na data prevista (capturas `70` e `73`).
+
+Na rodada final (posição simulada em 29/04/2027): recebido R$ 4.595,70 · a receber R$ 7.101,60 · autorizado no cartão R$ 7.118,50 (2 contratos, 46 parcelas, **não é caixa**) · repasse previsto R$ 5.008,80 · estornos e cancelamentos R$ 939,60.
+
+### 0.3 ⚠️ Bloqueio para sua decisão: a gratuidade na data da 1ª cobrança
+
+Você pediu: *"Garantir que a gratuidade inicial seja respeitada também na data da primeira cobrança… Se não for tecnicamente possível, apresentar o bloqueio ao proprietário antes de implementar uma alternativa."*
+
+**O problema.** Numa compra parcelada comum, a 1ª parcela cai na **próxima fatura do cartão** depois da autorização (na simulação, cerca de 30 dias). Como a autorização acontece **antes** da instalação, se a instalação atrasar, a 1ª parcela pode cair na fatura **antes de terminar o mês grátis**.
+- Exemplo da rodada: autorização em 29/12/2026, 1ª parcela estimada em 28/01/2027, instalação em 31/12/2026, fim do mês grátis em 31/01/2027.
+- Em valor, o cliente não paga a mais (são 23 parcelas para 23 mensalidades). Mas **a data** da 1ª parcela não respeita o mês grátis.
+
+**O que resolveria** depende do Banco Efí, e **nada disso foi confirmado**:
+1. **Carência na 1ª parcela** (a 1ª parcela só depois de X dias), se o banco oferecer.
+2. **Autorizar só na ativação** (depois da instalação). O risco é o cliente não ter limite depois que o técnico já instalou.
+3. **Pré-autorização com captura na ativação.** Você proibiu usá-la como garantia permanente, e a validade costuma ser curta: só como ponte de poucos dias, se o banco permitir.
+
+**Nenhuma alternativa foi implementada.** Hoje o sistema mostra ao cliente: *"A data da 1ª parcela na fatura segue as regras do seu cartão"*. Preciso que você escolha uma opção depois de confirmar com o banco.
+
+### 0.4 Capacidades do Banco Efí pendentes de confirmação (nada foi presumido)
+
+| Capacidade | Situação |
+|---|---|
+| Parcelamento em 11x (contrato de 12 m) e 23x (contrato de 24 m) | **não confirmado** |
+| Máximo de parcelas aceito | **não confirmado**. Campo "Máximo de parcelas" no painel. Se ficar abaixo do necessário, o cartão fica indisponível para aquele prazo (testado: máximo 12 bloqueia o de 24 m). |
+| Carência na 1ª parcela | **não confirmado** (ver 0.3) |
+| Autorização prolongada / pré-autorização | **não utilizada** |
+| Taxas do parcelado, prazo de repasse, parcela mínima | **não confirmados**. Taxas em R$ 0; repasse estimado parcela a parcela. |
+| Estorno parcial de compra parcelada | **não confirmado**. Na simulação, o estorno parcial reduz as últimas parcelas. |
+
+Enquanto o banco real não estiver confirmado, **o cartão parcelado aparece como indisponível para a empresa real** ("Parcelamento ainda não confirmado com o banco") e o cliente vê boleto e PIX nas mensalidades. A contratação real continua bloqueada.
+
+### 0.5 Simulações do novo modelo pela interface
+
+| Cenário | Adesão | Mensalidades | Prazo | Resultado |
+|---|---|---|---|---|
+| PF carro + moto, planos mistos | **Cartão à vista** (1 recusa, depois aprovado) | Cartão parcelado | 24 m | Na tela: 23x R$ 115,80, limite R$ 2.663,40. Outro cartão **sem limite** → recusado com orientação; cartão **recusado** → recusado; **mesmo cartão da adesão** → autorizado em 0,17 s. Depois, cancelamento da moto → estorno de R$ 871,70 (23 × R$ 37,90) processado 1 vez. |
+| PF caminhonete | **Boleto** | Boleto (dia 15) | **12 m** | Dia de vencimento pedido; boleto da adesão em PDF; baixa pelo aviso do banco em 0,7 s. |
+| PF moto Premium | **PIX** | Cartão parcelado → **sem limite** → trocou para **PIX** | 24 m | Limite insuficiente para R$ 1.561,70; a troca para PIX liberou a instalação. O aditivo ficou registrado para revisão jurídica. |
+| PF 3 veículos, planos mistos | **Boleto** | Cartão parcelado | 24 m | 23x R$ 193,70 = R$ 4.455,10 autorizados. Instalações em **datas diferentes** por veículo. |
+| PJ frota 15 caminhões | **PIX** | Boleto (dia 10) | 24 m | Aprovação comercial antes do contrato; adesão R$ 2.248,50 por PIX. |
+
+O contrato de **12 m no cartão (11x)** e as regras de máximo de parcelas, parcela mínima, duplicidade, estorno único e repasse foram cobertos nos **testes automatizados** (seção 13). Pela interface, o 12 m foi feito no boleto.
+
+**Rotina de cobrança com o tempo passando:** 7 datas simuladas entre 24/01 e 29/04/2027. Em todas: *"Cartão: parcelado, nada a cobrar"*. **0 cobranças** no cartão; 92 parcelas marcadas "No parcelado do cartão". Boletos e PIX seguiram automáticos, com baixa, duplicidade, estorno e régua de inadimplência (seção 5).
+
+---
+
 ## 1. Resumo
 
 | Área | Resultado |
@@ -23,8 +98,9 @@ Data: 29/12/2026 · Ramo: `claude/tender-johnson-ncrdp2`
 | Jornada do cliente (cartão, boleto, PIX, multiveículo misto, frota PJ) | **Aprovada pela interface**, sem erros na página, do simulador à confirmação do pagamento e ao encaminhamento para instalação |
 | Painel por perfil (dono, comercial, financeiro, instalador) | **Aprovado**: cada perfil só vê e só faz o que pode; telas fora do perfil mostram "Área não disponível para o seu perfil" |
 | Permissões no servidor (API + banco com RLS) | **Aprovadas**: matriz na seção 6 |
-| Cobrança automática com o tempo simulado | **Aprovada**, após 1 falha encontrada e corrigida (troca de cartão depois de 3 recusas) |
-| Testes automatizados | Banco: OK · Vitest: **133/133** · e2e: **27/27** · TypeScript: sem erros · Build: OK |
+| Novo modelo de pagamento (adesão independente + cartão parcelado) | **Aprovado na simulação** (seção 0). **Bloqueio para sua decisão:** data da 1ª parcela × mês grátis (0.3). Capacidades do Efí pendentes (0.4). |
+| Cobrança automática com o tempo simulado | **Aprovada**: boleto/PIX automáticos; nenhuma cobrança recorrente no cartão |
+| Testes automatizados | Banco: OK · Vitest: **134/134** · e2e: **27/27** · TypeScript: sem erros · Build: OK |
 | Lint | **Não configurado** no projeto (sem ESLint instalado): não executado |
 
 ## 2. O que mudou (simplificação e automação)
@@ -43,10 +119,7 @@ Data: 29/12/2026 · Ramo: `claude/tender-johnson-ncrdp2`
   - Após o aceite, a adesão gera boleto com PDF, código de barras e linha digitável.
   - As mensalidades seguintes saem 5 dias antes de cada vencimento.
   - A 2ª via fica no link da proposta.
-- **Cartão.**
-  - A adesão é cobrada na hora e a 1ª mensalidade é grátis.
-  - Nada do valor do contrato é comprometido antecipadamente.
-  - O cliente pode trocar o cartão e cancelar a recorrência (passa para PIX) na própria página.
+- **Cartão:** substituído pelo modelo da seção 0 (adesão à vista + mensalidades em compra parcelada). A recorrência no cartão, a troca de cartão e as novas tentativas foram desativadas.
 - **"Minhas cobranças"** reúne próxima cobrança, pagas, pendentes, em atraso, 2ª via, PIX e comprovantes.
 - **Troca de forma de pagamento** só é permitida quando o valor não muda. Se mudar, o sistema orienta: "Fale com a equipe".
 - **Contrato:** quando o modelo não traz os campos de pagamento, entra automaticamente o anexo "Forma de pagamento escolhida", com forma, adesão, mensalidade, vencimento e condições.
@@ -81,21 +154,22 @@ Data: 29/12/2026 · Ramo: `claude/tender-johnson-ncrdp2`
 
 Passos: veículos, planos, prazo, orçamento, cadastro, forma de pagamento, conferência pré-contratual, contrato V3 (demonstração), aceite, pagamento da adesão, confirmação, instalação, ativação e mensalidades.
 
-| Cenário | Veículos | Adesão | Dia de vencimento pedido? | Confirmação | Cliques |
-|---|---|---|---|---|---|
-| PF cartão, planos mistos, 24 m | Fiat Argo 2026 Premium + Honda CG 160 2015 Essencial | R$ 289,80 | Não | 1,9 s (inclui 1 recusa e nova tentativa) | 57 |
-| PF boleto, 24 m (padrão da tela; o roteiro previa 12 m, que foi coberto na seção 7) | Toyota Hilux 2020 Essencial | R$ 149,90 | **Sim** (dia 15) | 0,7 s após o aviso do banco | 39 |
-| PF PIX, 24 m | Honda CG 160 2022 Premium | R$ 149,90 | Não | 2,8 s (página avança sozinha) | 39 |
-| PF multiveículo, planos mistos, PIX | VW Gol 2024 + Toyota Hilux 2021 + Honda CG 160 2019 | R$ 459,70 | Não | 2,3 s | 58 |
-| PJ frota 15 caminhões Volvo FH 2019, boleto | 15 veículos | R$ 2.248,50 | Sim (dia 10) | 0,7 s, depois da aprovação comercial | 25 (depois da aprovação) |
+| Cenário | Veículos | Adesão | Mensalidades | Dia de vencimento pedido? | Confirmação da adesão | Cliques |
+|---|---|---|---|---|---|---|
+| PF planos mistos, 24 m | Fiat Argo 2026 Premium + Honda CG 160 2015 Essencial | R$ 289,80 · cartão à vista | cartão parcelado 23x | Não | 1,9 s (inclui 1 recusa) | 70 (inclui sem limite e recusa no parcelado) |
+| PF, **12 m** | Toyota Hilux 2020 Essencial | R$ 149,90 · boleto | boleto | **Sim** (dia 15) | 0,7 s após o aviso do banco | 41 |
+| PF, 24 m | Honda CG 160 2022 Premium | R$ 149,90 · PIX | cartão sem limite → PIX | Não | 2,3 s (página avança sozinha) | 47 |
+| PF multiveículo, planos mistos, 24 m | VW Gol 2024 + Toyota Hilux 2021 + Honda CG 160 2019 | R$ 459,70 · boleto | cartão parcelado 23x | Não | 0,7 s | 65 |
+| PJ frota 15 caminhões Volvo FH 2019, 24 m | 15 veículos | R$ 2.248,50 · PIX | boleto | Sim (dia 10) | 2,8 s, depois da aprovação comercial | 25 (depois da aprovação) |
 
 **Na mesma rodada também funcionou:**
 - escolha de marca, modelo e ano;
 - compartilhamento por WhatsApp (link capturado, nada enviado);
-- recusa do cartão e nova tentativa;
+- recusa do cartão na adesão e nova tentativa;
+- limite insuficiente e recusa no parcelado, com troca de cartão ou para PIX;
 - frota aguardando aprovação comercial antes do contrato.
 
-**Tempos medidos (cartão):** carregar o simulador 0,73 s · gerar a proposta 0,10 s · cadastro até o contrato 0,84 s · aceite 1,74 s · confirmação do cartão 1,89 s.
+**Tempos medidos (cartão):** carregar o simulador 0,69 s · gerar a proposta 0,10 s · cadastro até o contrato 0,86 s · aceite 0,84 s · confirmação da adesão no cartão 1,90 s · autorização do parcelado 0,17 s.
 
 Capturas `01`–`10` (cartão), `10-*` (boleto), `20-*` (PIX), `25-*` (multiveículo) e `30-*` (frota).
 
@@ -117,29 +191,27 @@ Capturas `01`–`10` (cartão), `10-*` (boleto), `20-*` (PIX), `25-*` (multiveí
   - Capturas `60`–`63`.
 - **Financeiro:**
   - fez a simulação de cobrança com o tempo passando (seção 5);
+  - processou o estorno parcial do parcelado depois do cancelamento da moto; a repetição foi recusada;
   - Novo cliente, Usuários e Promoções estão bloqueados.
   - Capturas `70`–`73`.
 
 ## 5. Simulações financeiras (datas simuladas, sem mudar o relógio)
 
-Na tela, o financeiro escolhe a data e clica em "Executar cobrança do dia". Datas usadas: 24/01, 29/01, 23/02, 28/02, 01/03, 03/03, 06/03, 15/03 e 29/04/2027.
+Na tela, o financeiro escolhe a data e clica em "Executar cobrança do dia". Datas usadas: 24/01, 29/01, 18/02, 23/02, 01/03, 15/03 e 29/04/2027.
 
 - **1ª mensalidade grátis por veículo:** a parcela 1 de cada veículo aparece como "isenta". As cobranças começam no mês seguinte à ativação.
-- **Cartão:**
-  - mês 2 aprovado;
-  - no mês 3 a cliente trocou para um cartão que recusa: 3 tentativas com 3 dias de intervalo, depois a assinatura ficou "em atraso" e o cliente e a equipe foram avisados;
-  - a cliente trocou o cartão de novo, e **a parcela em atraso foi aprovada na rotina seguinte**.
+- **Cartão parcelado:** nenhuma cobrança feita pela rotina (0 tentativas). As 92 mensalidades dos 2 contratos no cartão ficaram "No parcelado do cartão". O dinheiro entra pelo repasse previsto de cada parcela.
 - **PIX e boleto:**
   - gerados 5 dias antes do vencimento;
   - baixa automática pelo aviso do banco assinado;
-  - parcelas não pagas seguiram a régua: aviso, suspensão (15 dias) e rescisão (60 dias), 13 marcações, sem repetir etapa e **sem bloquear veículo**.
+  - o mês 2 foi pago; os meses 3 e 4 não pagos seguiram a régua: aviso, suspensão (15 dias) e rescisão (60 dias), sem repetir etapa e **sem bloquear veículo** (0 veículos bloqueados).
 - **Duplicidade:** um 2º aviso de pagamento para a mesma cobrança foi registrado como `duplicate_payment`, sem receita em dobro.
 - **Estorno:** registrado como `refunded`.
 - **Segurança do aviso do banco:** assinatura inválida recusada (**401**); evento repetido é ignorado (teste automatizado).
 - **Indicadores:**
-  - O *Início* separa **Receita no período** (recebida) de **Recorrente** (prevista). Na rodada final: R$ 3.984,70 recebidos · R$ 430,30/mês recorrente.
-  - Também mostra 4 clientes e 7 veículos ativos, despesas estimadas R$ 162,30, lucro estimado R$ 268,00 e pendências de instalação e cadastro.
-  - Atenção: os indicadores do mês usam a **data real**. As parcelas vencidas nas datas simuladas de 2027 não aparecem como atraso no painel de hoje. Isso está correto, não é falha.
+  - O *Início* separa **Receita no período** (recebida) de **Recorrente** (prevista). Na rodada final: R$ 3.297,80 recebidos · R$ 437,30/mês recorrente.
+  - Também mostra 4 clientes e 7 veículos ativos, despesas estimadas R$ 162,30, lucro estimado R$ 275,00 e pendências de instalação e cadastro.
+  - Atenção: o *Início* usa a **data real**, então as parcelas vencidas nas datas simuladas de 2027 não aparecem lá como atraso. Isso está correto. Em *Formas de pagamento*, a posição e a aba "Vencidos" seguem a data escolhida na simulação (corrigido nesta rodada; antes a aba usava a data real).
 
 ## 6. Permissões no servidor (sem a interface)
 
@@ -152,9 +224,13 @@ Na tela, o financeiro escolhe a data e clica em "Executar cobrança do dia". Dat
 | Ver clientes / pagamentos | sim | sim | sim | **0 linhas** |
 | Alterar a tabela de preços | alterou | **nada alterado** (RLS) | **nada alterado** | **nada alterado** |
 | Cancelar o serviço de um veículo | (teste automatizado) | permitido | **negado** | **negado** |
+| Estornar parcelado no cartão (API) | permitido³ | **403** | permitido³ | **403** |
+| Ver parcelados no cartão | sim | **0 linhas** | sim | **0 linhas** |
+| Ler o token do cartão | **negado** | **negado** | **negado** | **negado** |
 | Sem login: ler pagamentos | — | — | — | **403** |
 
 ¹ Respondeu 409 "Cobrança não está em aberto" porque o identificador usado era fictício. A permissão passou.
+³ Respondeu 409 "Parcelamento sem estorno disponível" porque o identificador era fictício. A permissão passou.
 ² Deu 500 só neste ambiente local: o emulador não tem o serviço de convite do Supabase. Não foi testado, porque em produção enviaria um e-mail real.
 
 Observação, já existente antes desta auditoria e de baixa gravidade: "agendar instalação" responde "pagamento ainda não aprovado" **antes** de checar o perfil. Não permite nada, mas revela que a proposta ainda não foi paga. A correção exige uma nova migração; fica como pendência.
@@ -192,11 +268,11 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 
 | Arquivo | Páginas | Conteúdo conferido |
 |---|---|---|
-| `contrato-01-PF-cartao-planos-mistos.pdf` | 5 | anexo de pagamento: cartão, vencimento no dia da ativação |
-| `contrato-02-PF-boleto.pdf` | 5 | boleto, adesão R$ 149,90, mensalidade R$ 52,90, todo dia 15 |
-| `contrato-03-PF-pix.pdf` | 5 | PIX, adesão R$ 149,90, mensalidade R$ 67,90, dia da ativação |
-| `contrato-04-PF-multiplos-veiculos-planos-mistos.pdf` | 5 | 3 veículos, planos mistos, PIX |
-| `contrato-05-PJ-frota-15-caminhoes.pdf` | 6 | PJ, 15 caminhões, boleto |
+| `contrato-01-PF-adesao-cartao-avista-mensal-cartao-parcelado-24m.pdf` | 5 | "Adesão: Cartão de crédito à vista. Mensalidades: Cartão de crédito parcelado" · "Parcelamento no cartão: 23x de R$ 115,80 — valor total autorizado no cartão R$ 2.663,40" |
+| `contrato-02-PF-adesao-boleto-mensal-boleto-12m.pdf` | 5 | adesão e mensalidades no boleto, 12 m, todo dia 15 |
+| `contrato-03-PF-adesao-pix-cartao-sem-limite-trocou-para-pix.pdf` | 5 | contrato aceito com adesão PIX e cartão parcelado 23x de R$ 67,90. A troca posterior para PIX **não altera o contrato aceito**: fica registrada como aditivo pendente de revisão jurídica. |
+| `contrato-04-PF-multiplos-veiculos-planos-mistos.pdf` | 5 | 3 veículos, planos mistos, adesão boleto, parcelado 23x de R$ 193,70 |
+| `contrato-05-PJ-frota-15-caminhoes.pdf` | 6 | PJ, 15 caminhões, adesão PIX, mensalidades no boleto |
 | `boleto-adesao-*.pdf` | 1 | código de barras, linha digitável, faixa "NÃO PAGUE" |
 | `comprovante-adesao-*.pdf` | 1 | comprovantes fictícios |
 
@@ -205,9 +281,11 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 
 ## 10. Erros encontrados e corrigidos nesta auditoria
 
-1. **Troca de cartão depois de 3 recusas não voltava a cobrar a parcela em atraso.**
-   - Agora o cartão novo devolve o ciclo completo de tentativas.
-   - Confirmado na interface e com teste automatizado novo.
+0. **Nesta alteração do modelo:**
+   - a confirmação da adesão no cartão ativava a assinatura das mensalidades: agora só mensalidades mexem na assinatura;
+   - a aba "Vencidos" usava a data real em vez da data simulada;
+   - o emulador local lia todas as colunas da tabela (o token do cartão ficava bloqueado até para quem pode ver o parcelado): agora lê só as colunas pedidas, como o Supabase real.
+1. **Troca de cartão depois de 3 recusas** (modelo antigo, corrigido na rodada anterior): deixou de existir, porque não há mais cobrança recorrente no cartão.
 2. **A agenda do instalador não mostrava quem atender** (só o endereço).
    - Agora mostra nome, telefone e código, por uma função restrita.
 3. **Veículo com serviço cancelado aparecia de novo na tela de instalação.**
@@ -244,12 +322,14 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 
 | Tipo | Itens |
 |---|---|
-| **Pela interface (navegador)** | 5 jornadas do cliente; 4 perfis do painel; cobrança com tempo simulado; troca de cartão; cancelamento e devolução; adicionar veículos; regras de apresentação |
-| **Por código (testes automatizados)** | 133 testes Vitest (inclui 27 e2e de ponta a ponta com API e banco) + testes de banco com RLS; permissões no servidor; cenários comerciais pela API |
+| **Pela interface (navegador)** | 5 jornadas do cliente (adesão por PIX, boleto e cartão; parcelado autorizado, sem limite, recusado; troca para PIX; 12 e 24 m; múltiplos veículos); 4 perfis do painel; cobrança com tempo simulado; cancelamento com estorno do parcelado; devolução; adicionar veículos; regras de apresentação |
+| **Por código (testes automatizados)** | 134 testes Vitest (novos: cálculo do parcelado 11x/23x, máximo de parcelas, parcela mínima, repasse, cartão sem limite; e2e: adesão separada, empresa real sem parcelado, recusa, sem limite, duplicidade 409, índice único, 0 cobranças no cartão, estorno único, troca para PIX/boleto, máximo 12 bloqueia 24 m) (inclui 27 e2e de ponta a ponta com API e banco) + testes de banco com RLS; permissões no servidor; cenários comerciais pela API |
 | **Não testado** | Convite de usuário (enviaria e-mail real); Banco Efí (não integrado, por decisão); publicação no Netlify (bloqueado); lint (não configurado); celular real (só telas de computador nesta rodada) |
 
 ## 14. Pendências e bloqueios
 
+0. **Decidir a gratuidade × data da 1ª parcela (seção 0.3)** e **confirmar com o Banco Efí** as capacidades da seção 0.4.
+0b. **Revisão jurídica:** a cláusula de parcelamento no cartão (anexo) e o aditivo de troca de forma depois do aceite.
 1. **Migração `20261230000100` não aplicada em produção.** Precisa da sua autorização, junto com a publicação.
 2. **Netlify bloqueado:** nada publicado.
 3. **Contrato V3:** precisa de revisão jurídica e do campo de forma de pagamento no modelo oficial. Até lá, entra o anexo automático.

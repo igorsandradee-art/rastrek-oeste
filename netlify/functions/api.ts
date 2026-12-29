@@ -1,5 +1,5 @@
 import type { Context } from '@netlify/functions';
-import { runBilling, simulateBoletoPaid, handleWebhook } from './_lib/billing';
+import { runBilling, simulateBoletoPaid, handleWebhook, refundCardPlan } from './_lib/billing';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
 import { deliverOutbox } from './_lib/email';
 import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview, staffAction, quoteContractPreview, isDemoTenant } from './_lib/quotes';
@@ -133,10 +133,16 @@ async function adminRoute(req: Request, path: string) {
     return json(await runBilling(tenantId, asOf));
   }
   if (path === 'admin/billing/method') {
-    // Cancelamento da recorrência no cartão ou troca para PIX (mesmo valor), pela ficha do cliente.
+    // Mensalidades no cartão ainda não autorizadas (ex.: limite insuficiente): troca para PIX ou boleto pela ficha do cliente.
     await staff(req, tenantId, ['owner', 'financial', 'commercial']);
-    const action = str(body.action, 20) === 'card_cancel' ? 'card_cancel' : 'method_change';
-    return json(await staffAction(tenantId, str(body.quote_id, 40), { action, method: 'pix' }, { ip_hash: ipHash(clientIp(req)), user_agent: req.headers.get('user-agent') ?? '' }));
+    const method = str(body.method, 10) === 'boleto' ? 'boleto' : 'pix';
+    return json(await staffAction(tenantId, str(body.quote_id, 40), { action: 'method_change', method, due_day: body.due_day ?? null }, { ip_hash: ipHash(clientIp(req)), user_agent: req.headers.get('user-agent') ?? '' }));
+  }
+  if (path === 'admin/billing/plan-refund') {
+    // Estorno (parcial ou total) do parcelado no cartão pedido no cancelamento de serviço. Somente provedor simulado (demonstração).
+    const who = await staff(req, tenantId, ['owner', 'financial']);
+    await rateLimit(`planrefund:${who.uid}`, 30, 3600);
+    return json(await refundCardPlan(tenantId, str(body.plan_id, 40), who.email ?? 'equipe'));
   }
   if (path === 'admin/billing/boleto-paid') {
     await staff(req, tenantId, ['owner', 'financial']);

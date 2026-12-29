@@ -1,13 +1,14 @@
-// Cobrança recorrente: cartão (token do provedor), boleto e confirmação de pagamentos.
+// Cobranças: adesão (PIX, boleto ou cartão à vista), mensalidades por boleto/PIX e mensalidades no cartão PARCELADO (compra única).
 // Provedores: "demo" (empresa de demonstração, nada é movimentado) e "efi" (interface preparada, NÃO conectada).
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { db, HttpError, must, randomCode, logEvent, notify } from './core';
 import { buildPixPayload } from '../../../src/shared/pix';
-import { normalizePaymentSettings, BRAND_LABEL, type PaymentSettings } from '../../../src/shared/payments';
+import { normalizePaymentSettings, BRAND_LABEL, PROVIDER_CAPS, cardPlanQuote, type PaymentSettings, type ProviderCaps } from '../../../src/shared/payments';
 import { fmtBRL } from '../../../src/shared/money';
 
 export interface ChargeResult { status: 'approved' | 'declined' | 'error'; ref: string; reason?: string }
 export interface BoletoResult { line: string; ref: string }
+export interface InstallmentResult { status: 'approved' | 'declined' | 'insufficient_limit' | 'error'; ref: string; reason?: string }
 export interface PaymentGateway {
   name: 'demo' | 'efi';
   simulated: boolean;
@@ -17,9 +18,15 @@ export interface PaymentGateway {
   issueBoleto(amountCents: number, dueDate: string, payer: { name: string; document: string }): Promise<BoletoResult>;
   /** Gera a cobrança PIX (QR Code + Copia e Cola) com identificador próprio (txid) para baixa automática. Não é débito automático. */
   issuePix(amountCents: number, txid: string, description: string): Promise<{ payload: string; ref: string }>;
+  /** O que o provedor aceita no parcelado (nada confirmado no Banco Efí). */
+  capabilities: ProviderCaps;
+  /** Compra parcelada: autoriza o valor total de uma vez (compromete o limite) e divide em parcelas iguais na fatura. Não é pré-autorização. */
+  authorizeInstallments(token: string, totalCents: number, installments: number, description: string): Promise<InstallmentResult>;
+  /** Estorno (total ou parcial) de uma operação no cartão. */
+  refundCard(ref: string, amountCents: number): Promise<{ ok: boolean; ref: string; reason?: string }>;
 }
 
-const DEMO_TOKEN = /^demo_(ok|decline)_[a-z0-9]{8,64}$/;
+const DEMO_TOKEN = /^demo_(ok|decline|nolimit)_[a-z0-9]{8,64}$/;
 /** Provedor de demonstração: respostas simuladas, sem movimentação financeira. Token "demo_decline_*" = recusa do emissor. */
 export const demoGateway: PaymentGateway = {
   name: 'demo', simulated: true,
@@ -28,6 +35,15 @@ export const demoGateway: PaymentGateway = {
     if (token.startsWith('demo_decline_')) return { status: 'declined', ref: `SIM-${randomCode(10)}`, reason: 'Transação não autorizada pelo emissor do cartão' };
     return { status: 'approved', ref: `SIM-${randomCode(10)}` };
   },
+  capabilities: PROVIDER_CAPS.demo,
+  async authorizeInstallments(token, total, n) {
+    if (!DEMO_TOKEN.test(token)) return { status: 'error', ref: '', reason: 'Cartão não autorizado: token inválido' };
+    if (n > (PROVIDER_CAPS.demo.max_installments ?? 0)) return { status: 'error', ref: '', reason: 'Quantidade de parcelas não aceita pelo provedor' };
+    if (token.startsWith('demo_decline_')) return { status: 'declined', ref: `SIM-${randomCode(10)}`, reason: 'Transação não autorizada pelo emissor do cartão' };
+    if (token.startsWith('demo_nolimit_')) return { status: 'insufficient_limit', ref: `SIM-${randomCode(10)}`, reason: `Limite insuficiente para ${fmtBRL(total)}` };
+    return { status: 'approved', ref: `SIM-${randomCode(10)}` };
+  },
+  async refundCard(ref) { return { ok: ref.startsWith('SIM-'), ref: `SIM-EST-${randomCode(8)}` }; },
   async issueBoleto(amount, due) {
     // Linha digitável fictícia (banco 000 inexistente): não pode ser paga em nenhum banco.
     const v = String(amount).padStart(10, '0'); const d = due.replace(/\D/g, '').slice(0, 8).padEnd(8, '0');
@@ -53,6 +69,9 @@ export const efiGateway: PaymentGateway = {
   async chargeCard() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
   async issueBoleto() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
   async issuePix() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
+  capabilities: PROVIDER_CAPS.efi,
+  async authorizeInstallments() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
+  async refundCard() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
 };
 
 export async function tenantIsDemo(tenantId: string) {
@@ -90,7 +109,7 @@ export async function chargePayment(pay: any, sub: any, gw: PaymentGateway, ps: 
   if (res.status === 'approved') {
     must(await sb.from('payments').update({ attempts, method: 'cartao' }).eq('id', pay.id));
     await confirm(gw, pay.id, res.ref);
-    if (sub.status !== 'active' || sub.failed_count) must(await sb.from('payment_subscriptions').update({ status: 'active', failed_count: 0, last_failure_reason: null, updated_at: new Date().toISOString(),
+    if (pay.kind === 'monthly' && (sub.status !== 'active' || sub.failed_count)) must(await sb.from('payment_subscriptions').update({ status: 'active', failed_count: 0, last_failure_reason: null, updated_at: new Date().toISOString(),
       ...(sub.authorized_at ? {} : { authorized_at: new Date().toISOString() }) }).eq('id', sub.id));
     return res;
   }
@@ -130,7 +149,7 @@ export async function saveCard(q: any, card: CardInput, gw: PaymentGateway) {
   return must(await sb.from('payment_subscriptions').insert({ ...row, tenant_id: q.tenant_id, quote_id: q.id, customer_id: q.customer_id, method: 'cartao', status: 'pending' }).select('*').single()) as any;
 }
 
-/** Contratação no cartão: cadastra o cartão e cobra a adesão. A recusa não ativa a assinatura. */
+/** Adesão no cartão à vista: cobra somente a adesão. O cartão fica guardado como token (pode ser reutilizado no parcelado). */
 export async function authorizeCard(q: any, card: CardInput) {
   const sb = db(); const gw = await gatewayFor(q.tenant_id); const ps = await paymentSettings(q.tenant_id);
   const pay = (await sb.from('payments').select('*').eq('quote_id', q.id).eq('kind', 'adhesion').maybeSingle()).data as any;
@@ -138,31 +157,77 @@ export async function authorizeCard(q: any, card: CardInput) {
   const sub = await saveCard(q, card, gw);
   const res = await chargePayment(pay, sub, gw, ps);
   if (res.status !== 'approved') throw new HttpError(402, `${res.reason ?? 'Pagamento não autorizado'}. Confira os dados ou use outro cartão.`);
-  must(await sb.from('payment_subscriptions').update({ status: 'active', authorized_at: new Date().toISOString() }).eq('id', sub.id));
-  await logEvent(q.tenant_id, q.id, 'card_authorized', `Cartão ${BRAND_LABEL[card.brand]} final ${card.last4} autorizado para cobrança recorrente${gw.simulated ? ' (SIMULAÇÃO)' : ''}`, { last4: card.last4 });
+  must(await sb.from('payment_subscriptions').update({ authorized_at: new Date().toISOString() }).eq('id', sub.id));
+  await logEvent(q.tenant_id, q.id, 'card_authorized', `Adesão paga no cartão à vista: ${BRAND_LABEL[card.brand]} final ${card.last4}${gw.simulated ? ' (SIMULAÇÃO)' : ''}`, { last4: card.last4 });
   await notify(q.tenant_id, 'payment_ok', 'Adesão paga no cartão', `${q.company_name || q.contact_name} — ${q.code}${gw.simulated ? ' (simulação)' : ''}`, `/admin/orcamentos/${q.id}`);
   return { ok: true };
 }
 
-/** Atualização segura do cartão: troca o token e tenta de novo as mensalidades recusadas e vencidas. */
-export async function updateCard(q: any, card: CardInput) {
+/** Modelo parcelado: não existe cartão de cobrança recorrente para trocar. Um novo cartão é usado em nova autorização do parcelado. */
+export async function updateCard(_q: any, _card: CardInput): Promise<never> {
+  throw new HttpError(409, 'As mensalidades no cartão são parceladas de uma vez: não há cobrança recorrente para trocar o cartão. Fale com a equipe Rastrek.');
+}
+
+// ===================== Mensalidades no cartão parcelado =====================
+const activePlan = async (quoteId: string) => (await db().from('card_installment_plans').select('*').eq('quote_id', quoteId).in('status', ['authorized', 'partially_refunded']).maybeSingle()).data as any;
+
+/** Valores do parcelado para a contratação (o cliente vê antes de autorizar). */
+export async function cardPlanFor(q: any, monthlyCents?: number) {
+  const ps = await paymentSettings(q.tenant_id); let caps: ProviderCaps | null = null;
+  try { caps = (await gatewayFor(q.tenant_id)).capabilities; } catch { caps = null; }
+  return cardPlanQuote(monthlyCents ?? Number(q.monthly_total_cents ?? 0), Number(q.term_months), caps, ps.card_plan);
+}
+
+/**
+ * Autorização do parcelado, depois da adesão confirmada: uma única compra no valor integral das mensalidades pagas.
+ * Recusa ou limite insuficiente: o cliente pode tentar outro cartão ou escolher boleto/PIX. Nunca autoriza duas vezes.
+ */
+export async function authorizeCardPlan(q: any, card: CardInput | null) {
   const sb = db(); const gw = await gatewayFor(q.tenant_id); const ps = await paymentSettings(q.tenant_id);
-  const cur = (await sb.from('payment_subscriptions').select('id').eq('quote_id', q.id).maybeSingle()).data;
-  if (!cur) throw new HttpError(409, 'Nenhum cartão cadastrado nesta contratação');
-  const sub = await saveCard(q, card, gw);
-  await logEvent(q.tenant_id, q.id, 'card_updated', `Cartão atualizado: ${BRAND_LABEL[card.brand]} final ${card.last4}`, { last4: card.last4 });
-  // Cartão novo: as mensalidades recusadas voltam a ter o ciclo completo de tentativas (inclusive as que esgotaram as tentativas no cartão antigo).
-  must(await sb.from('payments').update({ attempts: 0, next_retry_at: null }).eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').eq('method', 'cartao').in('last_attempt_status', ['declined', 'error']));
-  const asOf = today();
-  const due = (must(await sb.from('payments').select('*').eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').lte('due_date', asOf)) as any[])
-    .filter((p) => p.last_attempt_status === 'declined' || p.last_attempt_status === 'error');
-  let approved = 0, declined = 0; let s = sub;
-  for (const p of due) {
-    const r = await chargePayment(p, s, gw, ps, asOf);
-    if (r.status === 'approved') approved++; else declined++;
-    s = (await sb.from('payment_subscriptions').select('*').eq('id', sub.id).single()).data as any;
+  if (q.payment_method !== 'cartao') throw new HttpError(409, 'As mensalidades não estão no cartão');
+  if (q.payment_status !== 'approved') throw new HttpError(409, 'Pague a adesão antes de autorizar as mensalidades');
+  if (await activePlan(q.id)) throw new HttpError(409, 'As mensalidades já estão autorizadas no cartão');
+  const fresh = (await sb.from('quotes').select('monthly_total_cents,term_months').eq('id', q.id).single()).data as any;
+  const plan = cardPlanQuote(Number(fresh.monthly_total_cents), Number(fresh.term_months), gw.capabilities, ps.card_plan);
+  if (!plan.ok) throw new HttpError(409, `${plan.reason}. Escolha boleto ou PIX para as mensalidades.`);
+  let use = card;
+  if (!use) { // mesmo cartão da adesão (token guardado no servidor)
+    const sub = (await sb.from('payment_subscriptions').select('card_token,card_brand,card_last4,card_exp_month,card_exp_year,card_holder').eq('quote_id', q.id).maybeSingle()).data as any;
+    if (!sub?.card_token) throw new HttpError(422, 'Informe o cartão');
+    use = { token: sub.card_token, brand: sub.card_brand, last4: sub.card_last4, exp_month: sub.card_exp_month, exp_year: sub.card_exp_year, holder: sub.card_holder };
   }
-  return { ok: true, retried: due.length, approved, declined };
+  const res = await gw.authorizeInstallments(use.token, plan.total_cents, plan.installments, `Mensalidades ${q.code} (${plan.installments}x)`);
+  const row = { tenant_id: q.tenant_id, quote_id: q.id, status: res.status === 'approved' ? 'authorized' : res.status, installments: plan.installments, installment_cents: plan.installment_cents, total_cents: plan.total_cents,
+    fee_cents: plan.fee_cents, net_cents: plan.net_cents, term_months: Number(fresh.term_months), first_installment_days: gw.capabilities.first_installment_days, provider: gw.name,
+    provider_ref: res.ref || null, reason: res.reason ?? null, card_token: res.status === 'approved' ? use.token : null, card_brand: use.brand, card_last4: use.last4,
+    authorized_at: res.status === 'approved' ? new Date().toISOString() : null, simulated: gw.simulated };
+  const ins = await sb.from('card_installment_plans').insert(row).select('id').single();
+  if (ins.error) { if (ins.error.code === '23505') throw new HttpError(409, 'As mensalidades já estão autorizadas no cartão'); throw new HttpError(500, ins.error.message); }
+  if (res.status !== 'approved') {
+    await logEvent(q.tenant_id, q.id, 'card_plan_declined', `Parcelado não autorizado (${BRAND_LABEL[use.brand] ?? 'cartão'} final ${use.last4}): ${res.reason ?? 'recusado'}${gw.simulated ? ' — SIMULAÇÃO' : ''}`, { status: res.status }, 'system');
+    throw new HttpError(402, `${res.reason ?? 'Pagamento não autorizado'}. Tente outro cartão ou escolha boleto ou PIX para as mensalidades.`);
+  }
+  const r = await sb.rpc('gateway_card_plan_authorized', { p_plan: (ins.data as any).id });
+  if (r.error) throw new HttpError(500, r.error.message);
+  await notify(q.tenant_id, 'payment_ok', 'Mensalidades autorizadas no cartão', `${q.company_name || q.contact_name} — ${q.code}: ${plan.installments}x ${fmtBRL(plan.installment_cents)}${gw.simulated ? ' (simulação)' : ''}. Instalação liberada.`, `/admin/orcamentos/${q.id}`);
+  return { ok: true, installments: plan.installments, installment_cents: plan.installment_cents, total_cents: plan.total_cents };
+}
+
+/** Estorno parcial/total do parcelado (cancelamento de veículo ou do contrato), processado pelo financeiro. Só o valor pedido e ainda não estornado. */
+export async function refundCardPlan(tenantId: string, planId: string, by: string) {
+  const sb = db(); const gw = await gatewayFor(tenantId);
+  const pl = (await sb.from('card_installment_plans').select('*').eq('id', planId).eq('tenant_id', tenantId).maybeSingle()).data as any;
+  if (!pl || !['authorized', 'partially_refunded'].includes(pl.status)) throw new HttpError(409, 'Parcelamento sem estorno disponível');
+  const amount = Math.min(Number(pl.refund_requested_cents) - Number(pl.refunded_cents), Number(pl.total_cents) - Number(pl.refunded_cents));
+  if (amount <= 0) throw new HttpError(409, 'Nenhum estorno pendente');
+  const r = await gw.refundCard(pl.provider_ref, amount);
+  if (!r.ok) throw new HttpError(502, r.reason ?? 'Estorno recusado pelo provedor');
+  const refunded = Number(pl.refunded_cents) + amount; const full = refunded >= Number(pl.total_cents);
+  // Atualização condicionada ao valor lido: dois cliques simultâneos não estornam duas vezes.
+  const up = must(await sb.from('card_installment_plans').update({ refunded_cents: refunded, status: full ? 'refunded' : 'partially_refunded' }).eq('id', pl.id).eq('refunded_cents', pl.refunded_cents).select('id')) as any[];
+  if (!up.length) throw new HttpError(409, 'Estorno já processado');
+  await logEvent(tenantId, pl.quote_id, 'card_plan_refund', `Estorno ${full ? 'total' : 'parcial'} no cartão: ${fmtBRL(amount)} (${by})${gw.simulated ? ' — SIMULAÇÃO' : ''}`, { plan_id: pl.id, amount }, 'staff');
+  return { ok: true, refunded_cents: amount, status: full ? 'refunded' : 'partially_refunded' };
 }
 
 /** Emite (ou reemite, como 2ª via) o boleto de uma parcela. */
@@ -219,12 +284,12 @@ async function dunning(tenantId: string, ps: PaymentSettings, asOf: string) {
   return changed;
 }
 
-/** Rotina diária: cobra no cartão as parcelas vencidas (respeitando as novas tentativas) e emite os boletos do período. */
+/** Rotina diária: emite os boletos e PIX do período e aplica a régua de inadimplência. Cartão: parcelado de uma vez, nada é cobrado aqui. */
 export async function runBilling(tenantId: string, asOf = today()) {
   const sb = db(); const gw = await gatewayFor(tenantId); const ps = await paymentSettings(tenantId);
   const open = must(await sb.from('payments').select('*').eq('tenant_id', tenantId).eq('kind', 'monthly').eq('status', 'awaiting')
     .lte('due_date', addDays(asOf, ps.boleto_days_before)).order('due_date').limit(5000)) as any[];
-  const card = open.filter((p) => p.method === 'cartao' && dateOf(p.due_date)! <= asOf && Number(p.attempts) < ps.retry.max_attempts && (!p.next_retry_at || dateOf(p.next_retry_at)! <= asOf));
+  const card: any[] = []; // sem cobrança recorrente no cartão: as mensalidades do cartão estão no parcelamento (status card_plan)
   const boleto = open.filter((p) => p.method === 'boleto' && !p.boleto_line);
   const pix = open.filter((p) => p.method === 'pix' && !p.pix_payload);
   const quoteIds = [...new Set([...card, ...boleto].map((p) => p.quote_id))];
@@ -306,30 +371,11 @@ export async function processProviderEvent(provider: 'demo' | 'efi', ev: Provide
   return done('failed_recorded');
 }
 
-// ===================== Recorrência: cancelamento e troca de forma =====================
-/** Cartão e PIX têm o mesmo preço quando nenhuma regra de diferença se aplica a eles. */
-const samePrice = (ps: PaymentSettings, a: string, b: string) => !ps.rules.some((r) => (r.method === a || r.method === b) && r.value !== 0);
-
-/** Troca segura da forma de pagamento das mensalidades futuras (somente entre formas de mesmo preço; boleto com preço diferente exige a equipe). */
-export async function changeMethod(q: any, to: 'cartao' | 'pix', card: CardInput | null, by: 'cliente' | 'equipe') {
-  const sb = db(); const gw = await gatewayFor(q.tenant_id); const ps = await paymentSettings(q.tenant_id);
-  const from = q.payment_method;
-  if (from === to) throw new HttpError(409, 'Esta já é a forma de pagamento atual');
-  if (!['cartao', 'pix'].includes(from) || !samePrice(ps, from, to)) throw new HttpError(409, 'Esta troca muda o valor da mensalidade. Fale com a equipe Rastrek.');
-  if (!ps.methods[to].enabled) throw new HttpError(409, 'Forma de pagamento indisponível');
-  if (to === 'cartao') {
-    if (!card) throw new HttpError(422, 'Informe o cartão');
-    const sub = await saveCard(q, card, gw);
-    must(await sb.from('payment_subscriptions').update({ status: 'active', authorized_at: new Date().toISOString(), failed_count: 0 }).eq('id', sub.id));
-  } else must(await sb.from('payment_subscriptions').update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('quote_id', q.id));
-  const open = must(await sb.from('payments').update({ method: to, pix_payload: null, attempts: 0, next_retry_at: null }).eq('quote_id', q.id).eq('kind', 'monthly').eq('status', 'awaiting').select('id')) as any[];
-  must(await sb.from('quotes').update({ payment_method: to }).eq('id', q.id));
-  await logEvent(q.tenant_id, q.id, 'payment_method_changed', `Forma de pagamento alterada (${by}): ${from === 'cartao' ? 'cartão' : 'PIX'} → ${to === 'cartao' ? 'cartão' : 'PIX'}; ${open.length} mensalidade(s) futura(s) atualizada(s), mesmo valor${gw.simulated ? ' — SIMULAÇÃO' : ''}`, { from, to }, by === 'cliente' ? 'client' : 'staff');
-  return { ok: true, updated: open.length };
-}
-
-/** Cancelamento da recorrência no cartão: as mensalidades futuras passam a ser cobradas por PIX (mesmo valor). */
-export async function cancelCardRecurrence(q: any, by: 'cliente' | 'equipe') {
-  if (q.payment_method !== 'cartao') throw new HttpError(409, 'Não há recorrência no cartão');
-  return changeMethod(q, 'pix', null, by);
+// ===================== Troca da forma das mensalidades =====================
+/** Antes da autorização do parcelado (ex.: limite insuficiente), as mensalidades podem passar para boleto ou PIX. O preço é recalculado na proposta. */
+export const hasActiveCardPlan = async (quoteId: string) => !!(await activePlan(quoteId));
+/** Libera a instalação quando a adesão já foi paga e as mensalidades não dependem mais de autorização no cartão. */
+export async function releaseInstallation(q: any) {
+  const r = await db().rpc('gateway_release_installation', { p_quote: q.id });
+  if (r.error) throw new HttpError(500, r.error.message);
 }

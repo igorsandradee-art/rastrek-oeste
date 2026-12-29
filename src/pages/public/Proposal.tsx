@@ -13,7 +13,7 @@ const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 import type { Proposal } from '@/lib/types';
 import { composeTier, normalizeSelection, type PublicTier, type Selection } from '@/shared/pricing';
 import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
-import { CardPayment, BoletoPayment, BillingCenter } from './proposal/PaymentSteps';
+import { CardPayment, BoletoPayment, BillingCenter, CardPlanAuthorize } from './proposal/PaymentSteps';
 import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, VehicleRegistration, PreContractSummary, verifyKey } from './proposal/Steps';
 
 const journeyIndex = (s: string) => ({ proposal: 1, custom: 2, expired: 2, lost: 2, partner_pending: 3, partner_rejected: 3, contract_data: 3, awaiting_template: 5, contract_accept: 5, payment: 6, payment_review: 6, installation: 7, active: 7 }[s] ?? 1);
@@ -214,6 +214,7 @@ export default function ProposalPage() {
     await navigator.clipboard.writeText(link); toast('success', 'Link copiado. Ele dá acesso à sua proposta — compartilhe somente com quem confia.');
   };
   const needsVerify = ['contract_data', 'contract_accept', 'payment', 'payment_review', 'installation', 'active'].includes(stage) && !p.verified;
+  const cardPlanPending = !!p.sensitive?.payment?.needs_card_plan;
 
   return (
     <div className="min-h-screen bg-ink-950 pb-24">
@@ -344,12 +345,13 @@ export default function ProposalPage() {
             {stage === 'awaiting_template' && <Notice tone="info" title="Contrato em preparação">Recebemos seus dados. O contrato está sendo preparado pela nossa equipe e ficará disponível neste link para aceite. Avisaremos pelo WhatsApp.</Notice>}
             {!needsVerify && stage === 'contract_accept' && <PreContractSummary p={p} />}
             {!needsVerify && stage === 'contract_accept' && p.sensitive?.contract && <ContractAccept p={p} token={token} verify={verify} onDone={load} onPdf={contractPdf} />}
-            {!needsVerify && stage === 'payment' && (p.sensitive?.payment?.selected === 'cartao' ? <CardPayment p={p} token={token} verify={verify} onDone={load} />
-              : p.sensitive?.payment?.selected === 'boleto' ? <BoletoPayment p={p} token={token} verify={verify} onDone={load} /> : <PixPayment p={p} token={token} verify={verify} onDone={load} />)}
+            {!needsVerify && stage === 'payment' && ((p.sensitive?.payment?.adhesion_method ?? p.sensitive?.payment?.selected) === 'cartao' ? <CardPayment p={p} token={token} verify={verify} onDone={load} />
+              : (p.sensitive?.payment?.adhesion_method ?? p.sensitive?.payment?.selected) === 'boleto' ? <BoletoPayment p={p} token={token} verify={verify} onDone={load} /> : <PixPayment p={p} token={token} verify={verify} onDone={load} />)}
+            {!needsVerify && stage === 'installation' && cardPlanPending && <CardPlanAuthorize p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'payment_review' && <Notice tone="info" title="Pagamento em conferência"><span className="flex items-center gap-2"><Clock className="size-4" /> Estamos conferindo a entrada do valor em nossa conta. Você será avisado assim que for confirmado.</span></Notice>}
-            {!needsVerify && (stage === 'installation' || stage === 'active') && <InstallationStatus p={p} />}
-            {!needsVerify && stage === 'installation' && <VehicleRegistration p={p} token={token} verify={verify} onDone={load} />}
-            {!needsVerify && (stage === 'installation' || stage === 'active') && <BillingCenter p={p} token={token} verify={verify} onDone={load} />}
+            {!needsVerify && !cardPlanPending && (stage === 'installation' || stage === 'active') && <InstallationStatus p={p} />}
+            {!needsVerify && !cardPlanPending && stage === 'installation' && <VehicleRegistration p={p} token={token} verify={verify} onDone={load} />}
+            {!needsVerify && !cardPlanPending && (stage === 'installation' || stage === 'active') && <BillingCenter p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'active' && <p className="flex items-center justify-center gap-2 text-sm text-gold-300"><PartyPopper className="size-4" /> Obrigado por escolher a {p.company.name}!</p>}
             {!needsVerify && p.sensitive?.contract?.status === 'accepted' && <Button variant="outline" onClick={contractPdf} icon={<Download className="size-4" />}>Baixar cópia do contrato</Button>}
             {stage === 'lost' && <Notice tone="warn" title="Proposta encerrada">Fale com a nossa equipe para uma nova proposta.</Notice>}

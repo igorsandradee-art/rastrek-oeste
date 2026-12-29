@@ -3,7 +3,10 @@
 
 export type PayMethod = 'cartao' | 'boleto' | 'pix';
 export const PAY_METHODS: PayMethod[] = ['cartao', 'boleto', 'pix'];
-export const PAY_LABEL: Record<PayMethod, string> = { cartao: 'Cartão de crédito recorrente', boleto: 'Boleto bancário', pix: 'PIX' };
+/** Forma das mensalidades. Cartão = compra parcelada com o limite total comprometido (não é recorrência). */
+export const PAY_LABEL: Record<PayMethod, string> = { cartao: 'Cartão de crédito parcelado', boleto: 'Boleto bancário', pix: 'PIX' };
+/** Forma da adesão (cobrança independente das mensalidades). */
+export const ADHESION_LABEL: Record<PayMethod, string> = { cartao: 'Cartão de crédito à vista', boleto: 'Boleto bancário', pix: 'PIX' };
 export const PAY_SHORT: Record<PayMethod, string> = { cartao: 'Cartão', boleto: 'Boleto', pix: 'PIX' };
 export const isPayMethod = (v: unknown): v is PayMethod => typeof v === 'string' && (PAY_METHODS as string[]).includes(v);
 
@@ -25,6 +28,16 @@ export interface PaymentSettings {
   dunning: { notice_days: number; suspend_days: number; rescind_days: number };
   /** Provedor: 'none' (sem integração), 'efi' (preparado, não conectado). */
   gateway: 'none' | 'efi';
+  /** Mensalidades no cartão parcelado: limites definidos pelo proprietário (somados às regras do provedor). */
+  card_plan: CardPlanCfg;
+}
+export interface CardPlanCfg {
+  /** Máximo de parcelas aceito pela empresa; null = o máximo do provedor. */
+  max_installments: number | null;
+  /** Parcela mínima aceita (centavos). */
+  min_installment_cents: number;
+  /** Taxa do parcelado (lojista) sobre o total autorizado, em pontos-base, e taxa fixa por operação. 0 até o contrato com o banco. */
+  fee_bp: number; fee_fixed_cents: number;
 }
 
 export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
@@ -37,6 +50,7 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   auto_due_day: null,
   dunning: { notice_days: 1, suspend_days: 15, rescind_days: 60 },
   gateway: 'none',
+  card_plan: { max_installments: null, min_installment_cents: 500, fee_bp: 0, fee_fixed_cents: 0 },
 };
 
 /** Somente o boleto pede ao cliente a escolha do dia de vencimento. */
@@ -64,6 +78,9 @@ export function normalizePaymentSettings(raw: any): PaymentSettings {
     dunning: { notice_days: int(r.dunning?.notice_days, d.dunning.notice_days, 1, 30), suspend_days: int(r.dunning?.suspend_days, d.dunning.suspend_days, 2, 90),
       rescind_days: int(r.dunning?.rescind_days, d.dunning.rescind_days, 3, 365) },
     gateway: r.gateway === 'efi' ? 'efi' : 'none',
+    card_plan: { max_installments: r.card_plan?.max_installments == null || r.card_plan?.max_installments === '' ? null : int(r.card_plan.max_installments, 12, 1, 36),
+      min_installment_cents: int(r.card_plan?.min_installment_cents, d.card_plan.min_installment_cents, 0, 1000000),
+      fee_bp: int(r.card_plan?.fee_bp, 0, 0, 5000), fee_fixed_cents: int(r.card_plan?.fee_fixed_cents, 0, 0, 100000) },
   };
 }
 
@@ -93,6 +110,65 @@ export const feeFor = (ps: PaymentSettings, method: string, amount: number) => {
   return m && amount > 0 ? Math.round((amount * m.fee_bp) / 10000) + m.fee_fixed_cents : 0;
 };
 
+// ===================== Cartão parcelado: capacidades do provedor e cálculo =====================
+/**
+ * O que o provedor aceita no parcelado. NADA disso foi confirmado com o Banco Efí: lá tudo fica null (pendente).
+ * O provedor de demonstração declara valores assumidos apenas para a simulação.
+ */
+export interface ProviderCaps {
+  provider: 'demo' | 'efi';
+  /** Máximo de parcelas na compra parcelada. */
+  max_installments: number | null;
+  /** Dias, a partir da autorização, até a 1ª parcela entrar na fatura do cliente (e até o 1º repasse). */
+  first_installment_days: number | null;
+  /** Permite adiar a 1ª parcela (carência) para depois da instalação. */
+  deferred_first_installment: boolean | null;
+  /** Permite manter uma autorização (pré-autorização) por meses. Não é usada: a operação é uma compra parcelada. */
+  long_authorization: boolean | null;
+  confirmed: boolean;
+  note: string;
+}
+export const PROVIDER_CAPS: Record<'demo' | 'efi', ProviderCaps> = {
+  demo: { provider: 'demo', max_installments: 24, first_installment_days: 30, deferred_first_installment: false, long_authorization: false, confirmed: false,
+    note: 'Simulação: valores assumidos somente para teste, sem relação com nenhum banco.' },
+  efi: { provider: 'efi', max_installments: null, first_installment_days: null, deferred_first_installment: null, long_authorization: null, confirmed: false,
+    note: 'Pendente de confirmação com o Banco Efí: quantidade máxima de parcelas (11 e 23), carência da 1ª parcela, prazo de repasse e taxas.' },
+};
+
+export interface CardPlanQuote {
+  ok: boolean; reason: string | null;
+  /** Parcelas = prazo − 1 (a 1ª mensalidade é grátis e não entra no parcelamento). */
+  installments: number; installment_cents: number; total_cents: number; fee_cents: number; net_cents: number;
+  /** Limite que o cartão precisa ter disponível. */
+  limit_cents: number; first_installment_days: number | null;
+}
+/** Valor integral das mensalidades pagas (sem a adesão e sem a 1ª mensalidade grátis), dividido em parcelas iguais. */
+export function cardPlanQuote(monthlyTotal: number, term: number, caps: ProviderCaps | null, cfg: CardPlanCfg): CardPlanQuote {
+  const installments = Math.max(1, Math.trunc(term) - 1);
+  const total = Math.max(0, Math.round(monthlyTotal)) * installments;
+  const fee = total > 0 ? Math.round((total * cfg.fee_bp) / 10000) + cfg.fee_fixed_cents : 0;
+  const base = { installments, installment_cents: Math.max(0, Math.round(monthlyTotal)), total_cents: total, fee_cents: fee, net_cents: total - fee, limit_cents: total,
+    first_installment_days: caps?.first_installment_days ?? null };
+  const max = caps?.max_installments == null ? null : cfg.max_installments == null ? caps.max_installments : Math.min(caps.max_installments, cfg.max_installments);
+  if (!caps || caps.max_installments == null) return { ...base, ok: false, reason: 'Parcelamento ainda não confirmado com o banco' };
+  if (max != null && installments > max) return { ...base, ok: false, reason: `Parcelamento em ${installments}x indisponível (máximo ${max}x)` };
+  if (base.installment_cents < cfg.min_installment_cents) return { ...base, ok: false, reason: 'Parcela abaixo do mínimo aceito' };
+  return { ...base, ok: true, reason: null };
+}
+/** Previsão de repasse do parcelado: uma parcela líquida por mês a partir da 1ª (depende do provedor; não é dinheiro em caixa). */
+export function repasseSchedule(plan: { authorized_at: string; installments: number; installment_cents: number; fee_cents: number; first_installment_days: number | null; refunded_cents?: number }) {
+  const first = plan.first_installment_days ?? 30; const n = Math.max(1, plan.installments);
+  const start = Date.parse(String(plan.authorized_at).slice(0, 10) + 'T12:00:00Z');
+  const total = n * plan.installment_cents; let refundLeft = Math.max(0, plan.refunded_cents ?? 0);
+  const out: { n: number; date: string; gross: number; fee: number; net: number }[] = [];
+  for (let k = n; k >= 1; k--) { // estornos abatem as últimas parcelas; a taxa acompanha o valor de cada parcela
+    let gross = plan.installment_cents; const cut = Math.min(gross, refundLeft); gross -= cut; refundLeft -= cut;
+    const fee = total > 0 ? Math.round((gross * plan.fee_cents) / total) : 0;
+    out.unshift({ n: k, date: new Date(start + (first + 30 * (k - 1)) * 86400000).toISOString().slice(0, 10), gross, fee, net: gross - fee });
+  }
+  return out;
+}
+
 // ===================== Cartão: validação e tokenização =====================
 export const cardDigits = (v: string) => v.replace(/\D/g, '');
 export function luhnOk(num: string) {
@@ -115,8 +191,9 @@ export function expiryOk(mm: number, yy: number, now = new Date()) {
   const y = yy < 100 ? 2000 + yy : yy;
   return y > now.getFullYear() || (y === now.getFullYear() && mm >= now.getMonth() + 1);
 }
-/** Cartões de teste da demonstração: final 0002 = recusado pelo emissor. */
+/** Cartões de teste da demonstração: final 0002 = recusado pelo emissor; final 9995 = limite insuficiente para o parcelado. */
 export const DEMO_DECLINE_SUFFIX = '0002';
+export const DEMO_NOLIMIT_SUFFIX = '9995';
 export interface CardToken { token: string; brand: string; last4: string; exp_month: number; exp_year: number; holder: string }
 /**
  * Tokenização de demonstração, feita no navegador: o número completo e o CVV nunca saem do aparelho.
@@ -130,15 +207,16 @@ export function demoTokenize(input: { number: string; holder: string; exp_month:
   if (!/^\d{3,4}$/.test(input.cvv)) throw new Error('Código de segurança inválido');
   if (input.holder.trim().length < 3) throw new Error('Informe o nome impresso no cartão');
   const rnd = Array.from({ length: 24 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
-  return { token: `demo_${d.endsWith(DEMO_DECLINE_SUFFIX) ? 'decline' : 'ok'}_${rnd}`, brand: cardBrand(d), last4: d.slice(-4),
+  return { token: `demo_${d.endsWith(DEMO_DECLINE_SUFFIX) ? 'decline' : d.endsWith(DEMO_NOLIMIT_SUFFIX) ? 'nolimit' : 'ok'}_${rnd}`, brand: cardBrand(d), last4: d.slice(-4),
     exp_month: input.exp_month, exp_year: input.exp_year < 100 ? 2000 + input.exp_year : input.exp_year, holder: input.holder.trim().toUpperCase().slice(0, 60) };
 }
 
-/** Texto das condições de cobrança registrado na proposta e no contrato. */
-export function paymentTermsText(method: PayMethod, dueDay: number | null, term: number) {
+/** Texto das condições de cobrança registrado na proposta e no contrato (mensalidades; a adesão é cobrada à parte). */
+export function paymentTermsText(method: PayMethod, dueDay: number | null, term: number, adhesion?: PayMethod | null) {
+  const ad = adhesion ? `Adesão paga à parte, antes das mensalidades, por ${ADHESION_LABEL[adhesion]}. ` : '';
   const due = dueDay ? `vencimento todo dia ${String(dueDay).padStart(2, '0')}` : method === 'boleto' ? 'vencimento no dia escolhido' : 'vencimento mensal no dia da ativação de cada veículo';
   const base = `1ª mensalidade grátis por veículo; mensalidades seguintes cobradas individualmente por veículo ativado, ${due}, até completar ${term} meses`;
-  if (method === 'cartao') return `Cartão de crédito recorrente: adesão cobrada no cartão após o aceite; ${base}, debitadas mês a mês no cartão autorizado (sem cobrança antecipada das mensalidades). Recusas são tentadas novamente e o cartão pode ser atualizado pelo link da proposta.`;
-  if (method === 'boleto') return `Boleto bancário: adesão por boleto após o aceite; ${base}, com boleto mensal emitido antes de cada vencimento e segunda via pelo link da proposta.`;
-  return `PIX: cobrança da adesão gerada automaticamente após o aceite (QR Code e PIX Copia e Cola); ${base}, com uma cobrança PIX gerada antes de cada vencimento (não é débito automático: o pagamento é feito pelo cliente).`;
+  if (method === 'cartao') return `${ad}Cartão de crédito parcelado: depois da confirmação da adesão, o valor integral das mensalidades pagas (${term - 1} mensalidades por veículo, sem a adesão e sem a 1ª mensalidade grátis) é autorizado de uma vez em ${term - 1} parcelas iguais no cartão, comprometendo o limite total; o cliente paga somente as parcelas mensais na fatura. Não há outras cobranças recorrentes sobre o valor parcelado. A data da 1ª parcela na fatura segue as regras do emissor do cartão.`;
+  if (method === 'boleto') return `${ad}Boleto bancário: ${base}, com boleto mensal emitido antes de cada vencimento e segunda via pelo link da proposta.`;
+  return `${ad}PIX: ${base}, com uma cobrança PIX gerada antes de cada vencimento (não é débito automático: o pagamento é feito pelo cliente).`;
 }

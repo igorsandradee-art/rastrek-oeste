@@ -51,12 +51,17 @@ async function fks(c: Q) {
   return fkCache.get('x')!;
 }
 async function fetchRows(c: Q, table: string, spec: Spec, extraWhere = '', vals: unknown[] = [], tail = ''): Promise<any[]> {
-  const rows = (await c.query(`select * from public.${ident(table)}${extraWhere}${tail}`, vals)).rows;
   const all = await fks(c);
+  // muitos-para-um: coluna desta tabela aponta para a embutida
+  const m2oOf = (e: Spec['embeds'][number]) => all.find((f) => f.src === table && f.dst === e.table && (e.hint ? f.conname === e.hint || f.col === e.hint : f.col === `${e.alias}_id` || f.col === `${e.table.replace(/s$/, '')}_id`))
+    ?? (!e.hint ? all.filter((f) => f.src === table && f.dst === e.table).length === 1 && all.find((f) => f.src === table && f.dst === e.table) : null);
+  // Como o PostgREST: lê só as colunas pedidas (respeita permissões por coluna, ex.: token do cartão nunca legível).
+  const need = new Set(spec.cols.map((x) => x.name));
+  for (const e of spec.embeds) { const m = m2oOf(e); need.add(m ? m.col : 'id'); }
+  const colsSql = spec.star ? '*' : [...need].map(ident).join(', ');
+  const rows = (await c.query(`select ${colsSql} from public.${ident(table)}${extraWhere}${tail}`, vals)).rows;
   for (const e of spec.embeds) {
-    // muitos-para-um: coluna desta tabela aponta para a embutida
-    const m2o = all.find((f) => f.src === table && f.dst === e.table && (e.hint ? f.conname === e.hint || f.col === e.hint : f.col === `${e.alias}_id` || f.col === `${e.table.replace(/s$/, '')}_id`))
-      ?? (!e.hint ? all.filter((f) => f.src === table && f.dst === e.table).length === 1 && all.find((f) => f.src === table && f.dst === e.table) : null);
+    const m2o = m2oOf(e);
     if (m2o) {
       const ids = [...new Set(rows.map((r) => r[m2o.col]).filter(Boolean))];
       const sub = ids.length ? await fetchRows(c, e.table, { ...e.spec, cols: e.spec.star ? e.spec.cols : [...e.spec.cols, { name: 'id', alias: '__id' }] }, ` where id = any($1)`, [ids]) : [];

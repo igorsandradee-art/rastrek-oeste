@@ -10,7 +10,7 @@ import { fmtBRL } from '@/shared/money';
 import { maskPhone, maskDoc, onlyDigits, isCPF, isCNPJ, isEmail, normalizePhone } from '@/shared/validators';
 import { composeTier, normalizeSelection, type Selection } from '@/shared/pricing';
 import { DUE_DAYS } from '@/shared/billing';
-import { PAY_METHODS, PAY_LABEL, type PayMethod } from '@/shared/payments';
+import { PAY_METHODS, PAY_LABEL, ADHESION_LABEL, type PayMethod } from '@/shared/payments';
 import type { PublicConfig, Company } from '@/lib/types';
 import { PageHeader, statusText } from '../components';
 import { useAdmin } from '../ctx';
@@ -19,7 +19,7 @@ const STEPS = ['Cliente', 'Veículos', 'Planos e prazo', 'Forma de pagamento', '
 type Person = Record<string, string>;
 const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1980 }, (_, i) => new Date().getFullYear() + 1 - i);
 type Item = { category_id: string; quantity: number; premium: number; year?: number | null };
-interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string; pay?: PayMethod }
+interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string; pay?: PayMethod; adPay?: PayMethod }
 const EMPTY: Person = { name: '', trade_name: '', document: '', responsible_name: '', responsible_document: '', birth_date: '', email: '', phone: '', address_zip: '', address_street: '', address_number: '', address_complement: '', address_district: '', address_city: '', address_state: 'BA' };
 const company = (name: string): Company => ({ name, slogan: null, about: null, whatsapp: null, email: null, phone: null, city: null, state: null, instagram: null, website: null, logo_url: null, logo_light_url: null });
 
@@ -138,7 +138,7 @@ export default function NewClient() {
   const finish = async (id: string, status = 'not_started') => {
     try {
       if (status === 'not_started') await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'request_contract', term: d.term, selection: sel } });
-      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: (d.pay ?? 'cartao') === 'boleto' ? d.due : null, payment_method: d.pay ?? 'cartao',
+      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: (d.pay ?? 'cartao') === 'boleto' ? d.due : null, payment_method: d.pay ?? 'cartao', adhesion_method: d.adPay ?? 'pix',
         person: { ...p, document: onlyDigits(p.document), responsible_document: onlyDigits(p.responsible_document), phone: onlyDigits(p.phone), address_zip: onlyDigits(p.address_zip), birth_date: pj ? null : p.birth_date } } });
       setHold(null); set({ quoteId: undefined }); localStorage.removeItem(key); return true;
     } catch (e: any) { setHold(e.message); return false; }
@@ -267,13 +267,16 @@ export default function NewClient() {
         )}
         {d.step === 3 && (
           <div className="space-y-4">
-            <p className="text-sm text-ink-300">Forma de pagamento</p>
+            <p className="text-sm text-ink-300">Adesão (cobrança única, independente das mensalidades)</p>
+            <Segmented value={d.adPay ?? 'pix'} onChange={(v) => set({ adPay: v as PayMethod })} options={PAY_METHODS.map((m) => ({ value: m, label: ADHESION_LABEL[m] }))} />
+            <p className="text-sm text-ink-300">Mensalidades</p>
             <Segmented value={d.pay ?? 'cartao'} onChange={(v) => set({ pay: v as PayMethod })} options={PAY_METHODS.map((m) => ({ value: m, label: PAY_LABEL[m] }))} />
             <p className="text-xs text-ink-400">O valor final de cada forma (ex.: boleto) é recalculado pelo sistema na contratação.</p>
             {(d.pay ?? 'cartao') === 'boleto' ? <>
               <p className="text-sm text-ink-300">Dia de vencimento do boleto</p>
               <div className="flex flex-wrap gap-2">{DUE_DAYS.map((x) => <Button key={x} variant={d.due === x ? 'gold' : 'dark'} onClick={() => set({ due: x })}>Dia {x}</Button>)}</div>
-            </> : <p className="text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo (regra em Financeiro → Formas de pagamento).</p>}
+            </> : (d.pay ?? 'cartao') === 'cartao' ? <p className="text-sm text-ink-300">Cartão parcelado: após a adesão confirmada, o cliente autoriza {Math.max(1, d.term - 1)}x da mensalidade de uma vez (limite total comprometido). A 1ª mensalidade é grátis.</p>
+            : <p className="text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo (regra em Financeiro → Formas de pagamento).</p>}
             <div className="rounded-xl bg-white/[0.03] p-4 text-sm">
               <p className="font-semibold">{p.name}</p><p className="text-ink-400">{pj ? 'CNPJ' : 'CPF'} {maskDoc(p.document)} · {p.address_city}/{p.address_state}</p>
               <p className="mt-2">{items.reduce((s, i) => s + i.quantity, 0)} veículo(s), {items.reduce((s, i) => s + i.premium, 0)} Premium · {d.term} meses{mixed && ` · ${fmtBRL(mixed.monthly)}/mês`}</p>

@@ -9,8 +9,8 @@ import { buildPixPayload, normalizePixKey } from '@/shared/pix';
 import { sha256Hex } from '@/shared/contract';
 import { fmtBRL } from '@/shared/money';
 import { firstChargeDate } from '@/shared/billing';
-import { PAY_LABEL, PAY_SHORT, paymentTermsText, needsDueDay, type PayMethod } from '@/shared/payments';
-import { PaymentMethodPicker } from './PaymentSteps';
+import { PAY_LABEL, PAY_SHORT, ADHESION_LABEL, paymentTermsText, needsDueDay, type PayMethod } from '@/shared/payments';
+import { PaymentMethodPicker, AdhesionPicker } from './PaymentSteps';
 import type { Proposal } from '@/lib/types';
 
 export const verifyKey = (t: string) => `rk_v_${t}`;
@@ -70,7 +70,8 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
   const [err, setErr] = useState<Record<string, string>>({});
   const [dueDay, setDueDay] = useState<number | null>(p.sensitive?.due_day ?? null);
   const pay = p.sensitive?.payment;
-  const [method, setMethod] = useState<PayMethod | null>(pay?.selected ?? pay?.options.find((o) => o.preferred)?.method ?? null);
+  const [method, setMethod] = useState<PayMethod | null>(pay?.selected ?? pay?.options.find((o) => o.preferred && !(o.method === 'cartao' && pay.online && o.plan && !o.plan.ok))?.method ?? null);
+  const [adMethod, setAdMethod] = useState<PayMethod | null>(pay?.adhesion_method ?? 'pix');
   const [phase, setPhaseState] = useState<'dados' | 'pagamento'>('dados');
   const setPhase = (ph: 'dados' | 'pagamento') => { setPhaseState(ph); onPhase?.(ph); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const chosen = pay?.options.find((o) => o.method === method) ?? null;
@@ -101,13 +102,14 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
     setErr(e);
     if (Object.keys(e).length) { toast('error', 'Revise os campos destacados.'); setPhase('dados'); return; }
     if (phase === 'dados') { setPhase('pagamento'); return; }
-    if (!method) e.method = 'Escolha a forma de pagamento';
+    if (!method) e.method = 'Escolha a forma de pagamento das mensalidades';
+    if (!adMethod) e.adhesion = 'Escolha a forma de pagamento da adesão';
     if (needsDueDay(method) && !dueDay) e.due_day = 'Escolha o dia';
     setErr(e);
-    if (Object.keys(e).length) { toast('error', e.method ? 'Escolha a forma de pagamento.' : 'Escolha o dia de vencimento do boleto.'); return; }
+    if (Object.keys(e).length) { toast('error', e.method || e.adhesion ? 'Escolha as formas de pagamento.' : 'Escolha o dia de vencimento do boleto.'); return; }
     setBusy(true);
     try {
-      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: needsDueDay(method) ? dueDay : null, payment_method: method, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
+      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: needsDueDay(method) ? dueDay : null, payment_method: method, adhesion_method: adMethod, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
         phone: onlyDigits(f.phone), landline: onlyDigits(f.landline), address_zip: onlyDigits(f.address_zip), gender: f.gender || null, birth_date: pj ? null : f.birth_date } } });
       try { localStorage.removeItem(draftKey); } catch { /* ok */ }
       toast('success', 'Dados enviados com sucesso!');
@@ -150,7 +152,12 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
         </div>
       </Card>}
       {phase === 'pagamento' && pay && <Card className="p-5 sm:p-6">
-        <p className="font-semibold">Forma de pagamento</p>
+        <p className="font-semibold">1. Adesão</p>
+        <p className="mt-1 mb-4 text-sm text-ink-300">Paga uma vez, logo após a assinatura. A forma da adesão não precisa ser a mesma das mensalidades.</p>
+        <AdhesionPicker pay={pay} value={adMethod} onChange={(m) => { setAdMethod(m); setErr(({ adhesion: _a, ...r }) => r); }} error={err.adhesion} />
+      </Card>}
+      {phase === 'pagamento' && pay && <Card className="p-5 sm:p-6">
+        <p className="font-semibold">2. Mensalidades</p>
         <p className="mt-1 mb-4 text-sm text-ink-300">Os valores já mostram o preço final de cada forma.</p>
         <PaymentMethodPicker pay={pay} value={method} onChange={(m) => { setMethod(m); setErr(({ method: _m, ...r }) => r); }} error={err.method} />
       </Card>}
@@ -163,10 +170,11 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
         {err.due_day && <p className="mt-2 text-xs text-red-400">{err.due_day}</p>}
         {firstCharge && <p className="mt-3 text-sm text-ink-300">Se a instalação fosse hoje, a 1ª cobrança venceria em <span className="font-semibold text-white">{new Date(firstCharge + 'T12:00:00').toLocaleDateString('pt-BR')}</span>{dueDay === 30 ? ' (em meses mais curtos, no último dia do mês)' : ''}.</p>}
       </Card>}
-      {phase === 'pagamento' && method && !needsDueDay(method) && <p className="px-1 text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo. A 1ª mensalidade de cada veículo é grátis.</p>}
+      {phase === 'pagamento' && method === 'pix' && <p className="px-1 text-sm text-ink-300">Vencimento automático: todo mês, no dia da ativação de cada veículo. A 1ª mensalidade de cada veículo é grátis.</p>}
+      {phase === 'pagamento' && method === 'cartao' && chosen?.plan && <p className="px-1 text-sm text-ink-300">Depois da adesão confirmada, você autoriza <b className="text-white">{chosen.plan.installments}x de {fmtBRL(chosen.plan.installment_cents)}</b> no cartão (limite necessário {fmtBRL(chosen.plan.limit_cents)}). A 1ª mensalidade é grátis e não entra no parcelamento.</p>}
       {phase === 'pagamento' && chosen && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold-500/30 bg-gold-500/[0.06] px-4 py-3 text-sm" aria-live="polite">
-          <span className="text-ink-200">{PAY_SHORT[chosen.method]}: <b className="text-white">{chosen.monthly != null ? fmtBRL(chosen.monthly) : '—'}/mês</b> · adesão <b className="text-white">{chosen.adhesion != null ? fmtBRL(chosen.adhesion) : '—'}</b> · 1ª mensalidade grátis · {p.quote.term_months} meses</span>
+          <span className="text-ink-200">Adesão <b className="text-white">{chosen.adhesion != null ? fmtBRL(chosen.adhesion) : '—'}</b>{adMethod ? ` (${PAY_SHORT[adMethod]})` : ''} · mensalidades {PAY_SHORT[chosen.method]}: <b className="text-white">{chosen.monthly != null ? fmtBRL(chosen.monthly) : '—'}/mês</b> · 1ª grátis · {p.quote.term_months} meses</span>
         </div>
       )}
       <div className="flex gap-3">
@@ -182,17 +190,20 @@ export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Pro
 export function PreContractSummary({ p }: { p: Proposal }) {
   const t = p.quote.selected_tier ? (p.pricing.tiers as any)[p.quote.selected_tier] : null;
   if (!t) return null;
+  const sel = p.sensitive?.payment?.selected ?? null; const ad = p.sensitive?.payment?.adhesion_method ?? null; const n = Math.max(1, p.quote.term_months - 1);
   const rows: [string, string][] = [
     ['Plano', p.quote.selected_tier === 'premium' ? 'Premium + guincho' : p.quote.selected_tier === 'mixed' ? `Por veículo: ${t.premiumUnits ?? 0} Premium + guincho, ${p.pricing.totalVehicles - (t.premiumUnits ?? 0)} Essencial` : 'Essencial'], ['Prazo', `${p.quote.term_months} meses`],
-    ['Forma de pagamento', p.sensitive?.payment?.selected ? PAY_LABEL[p.sensitive.payment.selected] : 'PIX'],
-    ['Adesão (paga após a assinatura)', fmtBRL(t.adhesion)], ['Mensalidade', `${fmtBRL(t.monthly)}/mês`], ['1ª mensalidade', 'Grátis'],
-    ['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : p.sensitive?.payment?.selected ? 'No dia da ativação de cada veículo' : '—'], ['Total do contrato', fmtBRL(t.contractTotal)],
+    ['Adesão (paga após a assinatura)', `${fmtBRL(t.adhesion)}${ad ? ` · ${ADHESION_LABEL[ad]}` : ''}`],
+    ['Mensalidades', `${fmtBRL(t.monthly)}/mês · ${sel ? PAY_LABEL[sel] : 'PIX'}`], ['1ª mensalidade', 'Grátis'],
+    ...(sel === 'cartao' ? [['Parcelado no cartão', `${n}x de ${fmtBRL(t.monthly)}`], ['Limite necessário no cartão', fmtBRL(t.monthly * n)]] as [string, string][]
+      : [['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : sel ? 'No dia da ativação de cada veículo' : '—']] as [string, string][]),
+    ['Total do contrato', fmtBRL(t.contractTotal)],
   ];
   return (
     <Card className="p-5 sm:p-6">
       <p className="mb-3 font-semibold">Resumo das condições</p>
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 border-b border-white/5 pb-2"><dt className="text-ink-300">{k}</dt><dd className="font-semibold text-white">{v}</dd></div>)}</dl>
-      {p.sensitive?.payment?.selected && <p className="mt-3 text-xs text-ink-400">{paymentTermsText(p.sensitive.payment.selected, p.sensitive?.due_day ?? null, p.quote.term_months)}</p>}
+      {p.sensitive?.payment?.selected && <p className="mt-3 text-xs text-ink-400">{paymentTermsText(p.sensitive.payment.selected, sel === 'cartao' ? null : p.sensitive?.due_day ?? null, p.quote.term_months, ad)}</p>}
     </Card>
   );
 }

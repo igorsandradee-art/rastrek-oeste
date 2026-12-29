@@ -482,8 +482,9 @@ d('jornada completa do cliente', () => {
     expect((await first(vids[1])).n).toBe(24);
   });
 
-  it('formas de pagamento: cartão recorrente (recusa, nova tentativa, troca de cartão) e boleto (2ª via, confirmação) só na demonstração; preço final por forma', async () => {
-    const { runBilling, simulateBoletoPaid } = await import('../netlify/functions/_lib/billing');
+  it('formas de pagamento: adesão independente (cartão à vista, boleto, PIX) e mensalidades no cartão parcelado (limite, recusa, duplicidade, estorno) ou boleto; só na demonstração', async () => {
+    const { runBilling, simulateBoletoPaid, refundCardPlan } = await import('../netlify/functions/_lib/billing');
+    const { repasseSchedule } = await import('../src/shared/payments');
     await sb.pool.query(`update public.tenant_settings set payment_settings = jsonb_set(payment_settings, '{rules}', '[{"method":"boleto","category_id":null,"tier":null,"kind":"fixed","value":500}]')`);
     const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
     const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
@@ -511,27 +512,35 @@ d('jornada completa do cliente', () => {
     const due = async (qid: string, inst: number) => (await sb.pool.query(`select to_char(min(due_date),'YYYY-MM-DD') d from payments where quote_id=$1 and installment=$2 and kind='monthly'`, [qid, inst])).rows[0].d as string;
     const plus = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
-    // ---------- Cartão: carro novo (Premium) + moto (Essencial), 24 meses ----------
+    // ---------- Adesão no cartão à vista + mensalidades no cartão PARCELADO: carro novo (Premium) + moto (Essencial), 24 meses ----------
     const A = await start('Clara Cartao', [{ category_id: await cat('carro'), quantity: 1, year: Y }, { category_id: await cat('moto'), quantity: 1, year: 2015 }], 24, { i0: 1, i1: 0 });
     const g = (await call(`proposal/${A.tk}`, { headers: H })).json;
     const opt = Object.fromEntries(g.sensitive.payment.options.map((o: any) => [o.method, o]));
     expect(g.sensitive.payment.options.map((o: any) => o.method)).toEqual(['cartao', 'boleto', 'pix']);
+    expect(g.sensitive.payment.adhesion_options.map((o: any) => o.label)).toEqual(['Cartão de crédito à vista', 'Boleto bancário', 'PIX']);
     expect(opt.boleto.monthly - opt.cartao.monthly).toBe(1000); // R$ 5,00 por veículo × 2
     expect([opt.pix.monthly, opt.boleto.adhesion]).toEqual([opt.cartao.monthly, opt.cartao.adhesion]);
+    // empresa real (sem provedor): parcelado não confirmado com o banco
+    expect([opt.cartao.plan.ok, opt.cartao.plan.reason, opt.cartao.plan.installments, opt.cartao.plan.total_cents]).toEqual([false, expect.stringMatching(/não confirmado/), 23, opt.cartao.monthly * 23]);
     expect(JSON.stringify(g.pricing)).not.toMatch(/ageSurcharge|paySurcharge/); // composição só no painel
     expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, person: person('Clara Cartao', '52998224725') })).status).toBe(422); // sem forma
     expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, payment_method: 'cheque', person: person('Clara Cartao', '52998224725') })).status).toBe(422);
-    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, payment_method: 'cartao', person: person('Clara Cartao', '52998224725') })).status).toBe(200);
-    const qa = (await sb.pool.query(`select payment_method, monthly_total_cents::int m, contract_data->'payment_terms' pt from quotes where id=$1`, [A.qid])).rows[0];
-    expect([qa.payment_method, qa.m, qa.pt.method, qa.pt.first_month_free]).toEqual(['cartao', opt.cartao.monthly, 'cartao', true]);
-    expect(qa.pt.text).toMatch(/sem cobrança antecipada/);
+    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', payment_method: 'cartao', adhesion_method: 'cheque', person: person('Clara Cartao', '52998224725') })).status).toBe(422);
+    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', payment_method: 'cartao', adhesion_method: 'cartao', person: person('Clara Cartao', '52998224725') })).status).toBe(200);
+    const qa = (await sb.pool.query(`select payment_method, adhesion_method, monthly_total_cents::int m, contract_data->'payment_terms' pt from quotes where id=$1`, [A.qid])).rows[0];
+    expect([qa.payment_method, qa.adhesion_method, qa.m, qa.pt.method, qa.pt.adhesion_method, qa.pt.first_month_free, qa.pt.due_day]).toEqual(['cartao', 'cartao', opt.cartao.monthly, 'cartao', 'cartao', true, null]);
+    expect(qa.pt.card_plan).toEqual({ installments: 23, installment_cents: qa.m, total_cents: qa.m * 23 });
+    expect(qa.pt.text).toMatch(/23 parcelas iguais/); expect(qa.pt.text).toMatch(/Não há outras cobranças recorrentes/); expect(qa.pt.text).toMatch(/Cartão de crédito à vista/);
+    const body = (await sb.pool.query(`select rendered_body b from contracts where quote_id=$1`, [A.qid])).rows[0]?.b ?? '';
+    if (!/pagamento\.forma|formaPagamento/.test(body)) expect(body).toMatch(/Parcelamento no cartão: 23x/);
     await sign(A.tk, 'Clara Cartao', '52998224725');
-    const ev = (await sb.pool.query(`select evidence->'payment_terms'->>'method' m from contracts where quote_id=$1`, [A.qid])).rows[0].m;
-    expect(ev).toBe('cartao'); // forma registrada na evidência do aceite
-    const okCard = (last4: string, kind: 'ok' | 'decline' = 'ok') => ({ token: `demo_${kind}_${Math.random().toString(36).slice(2, 12)}x`, brand: 'visa', last4, exp_month: 12, exp_year: 2031, holder: 'CLARA CARTAO' });
+    const ev = (await sb.pool.query(`select evidence->'payment_terms'->>'method' m, evidence->'payment_terms'->>'adhesion_method' a from contracts where quote_id=$1`, [A.qid])).rows[0];
+    expect([ev.m, ev.a]).toEqual(['cartao', 'cartao']); // formas registradas na evidência do aceite
+    const okCard = (last4: string, kind: 'ok' | 'decline' | 'nolimit' = 'ok') => ({ token: `demo_${kind}_${Math.random().toString(36).slice(2, 12)}x`, brand: 'visa', last4, exp_month: 12, exp_year: 2031, holder: 'CLARA CARTAO' });
 
     // empresa real: pagamento online e confirmação simulada bloqueados
     expect((await act(A.tk, { action: 'card_authorize', card: okCard('1111') })).status).toBe(403);
+    expect((await act(A.tk, { action: 'card_plan_authorize', card: okCard('1111') })).status).toBe(403);
     const adh = (await sb.pool.query(`select id from payments where quote_id=$1 and kind='adhesion'`, [A.qid])).rows[0].id;
     await expect(sb.pool.query(`select public.gateway_confirm_payment($1, 'X', true)`, [adh])).rejects.toThrow(/demonstração/);
     await expect(sb.pool.query(`select public.gateway_confirm_payment($1, 'X', false)`, [adh])).rejects.toThrow(/não habilitado/);
@@ -541,51 +550,81 @@ d('jornada completa do cliente', () => {
     try {
       // número de cartão nunca é aceito pelo servidor
       expect((await act(A.tk, { action: 'card_authorize', card: { ...okCard('1111'), token: '4111111111111111' } })).status).toBe(422);
-      // recusa do emissor: adesão não paga, tentativa registrada
+      // parcelado antes da adesão paga: recusado
+      expect((await act(A.tk, { action: 'card_plan_authorize', card: okCard('1111') })).status).toBe(409);
+      // recusa do emissor na adesão: não paga, tentativa registrada
       const d1 = await act(A.tk, { action: 'card_authorize', card: okCard('0002', 'decline') });
       expect([d1.status, d1.json.error]).toEqual([402, expect.stringMatching(/não autorizada/)]);
       expect((await call(`proposal/${A.tk}`)).json.quote.stage).toBe('payment');
-      // aprovado: adesão confirmada (simulação), assinatura ativa, segue para instalação
+      // adesão aprovada à vista: nenhuma assinatura recorrente; instalação aguarda a autorização do parcelado
       expect((await act(A.tk, { action: 'card_authorize', card: okCard('1111') })).status).toBe(200);
       const st = (await sb.pool.query(`select p.status, p.simulated, p.attempts, s.status ss, s.card_last4, s.card_token from payments p join payment_subscriptions s on s.quote_id=p.quote_id where p.id=$1`, [adh])).rows[0];
-      expect([st.status, st.simulated, st.attempts, st.ss, st.card_last4]).toEqual(['approved', true, 2, 'active', '1111']);
+      expect([st.status, st.simulated, st.attempts, st.ss, st.card_last4]).toEqual(['approved', true, 2, 'pending', '1111']);
       expect(st.card_token).not.toMatch(/\d{12,}/);
-      expect((await call(`proposal/${A.tk}`)).json.quote.stage).toBe('installation');
-      // instalação: cobrança individual por veículo, 1ª mensalidade grátis, método herdado
+      const q1 = (await sb.pool.query(`select installation_status, (select count(*)::int from installations where quote_id=$1) n from quotes where id=$1`, [A.qid])).rows[0];
+      expect([q1.installation_status, q1.n]).toEqual(['not_released', 0]);
+      const pi = (await call(`proposal/${A.tk}`, { headers: H })).json.sensitive.payment;
+      expect([pi.needs_card_plan, pi.card_plan_offer.ok, pi.card_plan_offer.installments, pi.card_plan_offer.limit_cents, pi.provider.confirmed]).toEqual([true, true, 23, qa.m * 23, false]);
+      // limite insuficiente e recusa: nada autorizado, cliente pode tentar outro cartão
+      const l1 = await act(A.tk, { action: 'card_plan_authorize', card: okCard('9995', 'nolimit') });
+      expect([l1.status, l1.json.error]).toEqual([402, expect.stringMatching(/Limite insuficiente.*boleto ou PIX/)]);
+      expect((await act(A.tk, { action: 'card_plan_authorize', card: okCard('0002', 'decline') })).status).toBe(402);
+      // mesmo cartão da adesão (token guardado no servidor): compra parcelada única, 23x, limite total comprometido
+      const okp = await act(A.tk, { action: 'card_plan_authorize', use_saved: true });
+      expect([okp.status, okp.json.error, okp.json.installments, okp.json.total_cents]).toEqual([200, undefined, 23, qa.m * 23]); expect([okp.status, okp.json.installments, okp.json.total_cents]).toEqual([200, 23, qa.m * 23]);
+      expect((await act(A.tk, { action: 'card_plan_authorize', use_saved: true })).status).toBe(409); // sem duplicidade
+      const plans = (await sb.pool.query(`select status, card_token from card_installment_plans where quote_id=$1 order by created_at`, [A.qid])).rows;
+      expect(plans.map((x: any) => x.status)).toEqual(['insufficient_limit', 'declined', 'authorized']);
+      expect(plans.filter((x: any) => x.card_token).length).toBe(1);
+      await expect(sb.pool.query(`insert into card_installment_plans(tenant_id, quote_id, status, installments, installment_cents, total_cents, term_months, provider) select tenant_id, id, 'authorized', 23, 100, 2300, 24, 'demo' from quotes where id=$1`, [A.qid])).rejects.toThrow(/card_plan_one_active/);
+      expect((await sb.pool.query(`select installation_status from quotes where id=$1`, [A.qid])).rows[0].installation_status).toBe('to_schedule');
+      // instalação: 1ª mensalidade grátis; as demais ficam "no parcelamento" e NUNCA são cobradas de novo
       await install(A.qid);
       const ms = (await sb.pool.query(`select installment, status, amount_cents::int a, method from payments where quote_id=$1 and kind='monthly' order by installment, amount_cents`, [A.qid])).rows;
       expect(ms.length).toBe(48);
       expect(ms.filter((x: any) => x.installment === 1).every((x: any) => x.status === 'waived' && x.a === 0)).toBe(true);
-      expect(ms.every((x: any) => x.method === 'cartao')).toBe(true);
-      // cobrança mensal subsequente: só a parcela vencida (nada antecipado)
+      expect(ms.filter((x: any) => x.installment > 1).every((x: any) => x.status === 'card_plan' && x.method === 'cartao')).toBe(true);
       const d2 = await due(A.qid, 2);
-      expect((await runBilling(tid, plus(d2, -1))).charged).toBe(0);
-      const r2 = await runBilling(tid, d2);
-      expect([r2.charged, r2.approved, r2.declined, r2.simulated]).toEqual([2, 2, 0, true]);
-      const cnt = async (inst: number, status: string) => (await sb.pool.query(`select count(*)::int n from payments where quote_id=$1 and installment=$2 and status=$3`, [A.qid, inst, status])).rows[0].n;
-      expect([await cnt(2, 'approved'), await cnt(3, 'awaiting')]).toEqual([2, 2]);
-      // cartão passa a recusar: nova tentativa em 3 dias, depois tentativas esgotadas → assinatura em atraso
-      await sb.pool.query(`update payment_subscriptions set card_token='demo_decline_trocado01' where quote_id=$1`, [A.qid]);
-      const d3 = await due(A.qid, 3);
-      expect((await runBilling(tid, d3)).declined).toBe(2);
-      expect((await runBilling(tid, d3)).charged).toBe(0); // aguarda o intervalo
-      const retry = (await sb.pool.query(`select to_char(max(next_retry_at),'YYYY-MM-DD') d, max(attempts) a from payments where quote_id=$1 and installment=3`, [A.qid])).rows[0];
-      expect([retry.d, retry.a]).toEqual([plus(d3, 3), 1]);
-      await runBilling(tid, plus(d3, 3)); await runBilling(tid, plus(d3, 6));
-      expect((await runBilling(tid, plus(d3, 9))).charged).toBe(0); // 3 tentativas: para de cobrar
-      expect((await sb.pool.query(`select status from payment_subscriptions where quote_id=$1`, [A.qid])).rows[0].status).toBe('past_due');
-      expect((await sb.pool.query(`select count(*)::int n from notifications where type='payment_declined' and title like '%esgotadas%'`)).rows[0].n).toBeGreaterThanOrEqual(2);
-      expect((await call(`proposal/${A.tk}`, { headers: H })).json.sensitive.payment.card.status).toBe('past_due');
-      // atualização segura do cartão: novo token, recobra as recusadas vencidas
-      // parcela futura que já esgotou as tentativas (datas simuladas): o cartão novo devolve o ciclo completo de tentativas
-      await sb.pool.query(`update payments set attempts=3, last_attempt_status='declined', next_retry_at=null where quote_id=$1 and installment=4`, [A.qid]);
-      await sb.pool.query(`update payments set due_date = current_date - 1 where quote_id=$1 and installment=3`, [A.qid]);
-      const up = await act(A.tk, { action: 'card_update', card: okCard('4444') });
-      expect((await sb.pool.query(`select max(attempts)::int a from payments where quote_id=$1 and installment=4`, [A.qid])).rows[0].a).toBe(0);
-      expect([up.status, up.json.retried, up.json.approved]).toEqual([200, 2, 2]);
-      const s2 = (await sb.pool.query(`select status, card_last4 from payment_subscriptions where quote_id=$1`, [A.qid])).rows[0];
-      expect([s2.status, s2.card_last4]).toEqual(['active', '4444']);
-      expect((await sb.pool.query(`select count(*)::int n from payment_attempts where payment_id in (select id from payments where quote_id=$1)`, [A.qid])).rows[0].n).toBe(2 + 2 + 2 * 3 + 2);
+      for (const d of [d2, plus(d2, 40), plus(d2, 400)]) { const r = await runBilling(tid, d); expect(r.charged).toBe(0); } // boletos/PIX de outras propostas podem sair; desta, nada no cartão
+      expect((await sb.pool.query(`select count(*)::int n from payment_attempts where payment_id in (select id from payments where quote_id=$1 and kind='monthly')`, [A.qid])).rows[0].n).toBe(0);
+      expect((await act(A.tk, { action: 'card_update', card: okCard('4444') })).status).toBe(409);
+      expect((await act(A.tk, { action: 'method_change', method: 'pix' })).status).toBe(409);
+      // cancelamento do serviço da moto: estorno parcial pedido (parcelas futuras do veículo), processado pelo financeiro uma única vez
+      const moto = (await sb.pool.query(`select id, monthly_cents::int m from vehicles where quote_id=$1 order by monthly_cents limit 1`, [A.qid])).rows[0];
+      await asUser(OWNER, `select public.staff_cancel_vehicle($1, 'Venda da moto', true)`, [moto.id]);
+      const pl = (await sb.pool.query(`select id, refund_requested_cents::int r, total_cents::int t from card_installment_plans where quote_id=$1 and status='authorized'`, [A.qid])).rows[0];
+      expect(pl.r).toBe(moto.m * 23);
+      const rf = await refundCardPlan(tid, pl.id, 'teste');
+      expect([rf.refunded_cents, rf.status]).toEqual([moto.m * 23, 'partially_refunded']);
+      await expect(refundCardPlan(tid, pl.id, 'teste')).rejects.toThrow(/Nenhum estorno pendente/);
+      const sched = repasseSchedule({ authorized_at: new Date().toISOString(), installments: 23, installment_cents: qa.m, fee_cents: 0, first_installment_days: 30, refunded_cents: moto.m * 23 });
+      expect([sched.length, sched.reduce((s, x) => s + x.net, 0)]).toEqual([23, pl.t - moto.m * 23]);
+
+      // ---------- Adesão por boleto + mensalidades no cartão com limite insuficiente → PIX (instalação liberada) ----------
+      const C = await start('Caio Cartao', [{ category_id: await cat('carro'), quantity: 1, year: 2019 }], 12, { i0: 0 });
+      const oc = Object.fromEntries((await call(`proposal/${C.tk}`, { headers: H })).json.sensitive.payment.options.map((o: any) => [o.method, o]));
+      expect([oc.cartao.plan.ok, oc.cartao.plan.installments]).toEqual([true, 11]);
+      expect((await act(C.tk, { action: 'submit_contract_data', person_type: 'pf', payment_method: 'cartao', adhesion_method: 'boleto', person: person('Caio Cartao', '86288366757') })).status).toBe(200);
+      await sign(C.tk, 'Caio Cartao', '86288366757');
+      const pc = (await sb.pool.query(`select id, method, boleto_line is not null has from payments where quote_id=$1 and kind='adhesion'`, [C.qid])).rows[0];
+      expect([pc.method, pc.has]).toEqual(['boleto', true]); // adesão por boleto, independente das mensalidades
+      await simulateBoletoPaid(tid, pc.id);
+      expect((await sb.pool.query(`select installation_status from quotes where id=$1`, [C.qid])).rows[0].installation_status).toBe('not_released');
+      expect((await act(C.tk, { action: 'card_plan_authorize', card: okCard('9995', 'nolimit') })).status).toBe(402);
+      expect((await act(C.tk, { action: 'method_change', method: 'pix', confirm_monthly: 1 })).status).toBe(409); // valor conferido pelo cliente
+      const sw = await act(C.tk, { action: 'method_change', method: 'pix', confirm_monthly: oc.pix.monthly });
+      expect([sw.status, sw.json.monthly_cents]).toEqual([200, oc.pix.monthly]);
+      const qc = (await sb.pool.query(`select payment_method, installation_status, contract_data->'payment_terms'->'changed_after_acceptance'->>'from' f from quotes where id=$1`, [C.qid])).rows[0];
+      expect([qc.payment_method, qc.installation_status, qc.f]).toEqual(['pix', 'to_schedule', 'cartao']);
+
+      // ---------- Regra do provedor/empresa: máximo de parcelas (ex.: 12x) bloqueia o cartão no contrato de 24 meses ----------
+      await sb.pool.query(`update tenant_settings set payment_settings = jsonb_set(payment_settings, '{card_plan}', '{"max_installments":12}') where tenant_id=$1`, [tid]);
+      const D = await start('Davi Doze', [{ category_id: await cat('carro'), quantity: 1, year: 2019 }], 24, { i0: 0 });
+      const od = Object.fromEntries((await call(`proposal/${D.tk}`, { headers: H })).json.sensitive.payment.options.map((o: any) => [o.method, o]));
+      expect([od.cartao.plan.ok, od.cartao.plan.reason]).toEqual([false, expect.stringMatching(/23x indisponível \(máximo 12x\)/)]);
+      const dd = await act(D.tk, { action: 'submit_contract_data', person_type: 'pf', payment_method: 'cartao', adhesion_method: 'pix', person: person('Davi Doze', '86288366757') });
+      expect([dd.status, dd.json.error]).toEqual([422, expect.stringMatching(/indisponível.*boleto ou PIX/)]);
+      await sb.pool.query(`update tenant_settings set payment_settings = payment_settings - 'card_plan' where tenant_id=$1`, [tid]);
 
       // ---------- Boleto: carro Essencial 24 meses ----------
       const B = await start('Bruno Boleto', [{ category_id: await cat('carro'), quantity: 1, year: 2015 }], 24, { i0: 0 });
@@ -645,7 +684,7 @@ d('jornada completa do cliente', () => {
       const q1 = (await sb.pool.query(`select contract_data from quotes where id=$1`, [P.qid])).rows[0].contract_data;
       expect(q1.due_day).toBeNull(); expect(q1.payment_terms.text).toMatch(/dia da ativação/);
       const ct = (await call(`proposal/${P.tk}`, { headers: H })).json.sensitive.contract;
-      expect(ct.rendered_body).toContain('ANEXO — FORMA DE PAGAMENTO ESCOLHIDA'); expect(ct.rendered_body).toContain('Forma de pagamento: PIX');
+      expect(ct.rendered_body).toContain('ANEXO — FORMA DE PAGAMENTO ESCOLHIDA'); expect(ct.rendered_body).toContain('Forma de pagamento: Adesão: PIX. Mensalidades: PIX');
       await sign(P.tk, 'Paulo Pix', '52998224725');
       const pa = (await sb.pool.query(`select id, amount_cents::int a, pix_payload, provider_ref, status from payments where quote_id=$1 and kind='adhesion'`, [P.qid])).rows[0];
       expect(pa.pix_payload).toMatch(/^000201/); expect(pa.pix_payload).toContain('pix-demonstracao@rastrek.invalid'); expect(pa.status).toBe('awaiting');
@@ -687,13 +726,9 @@ d('jornada completa do cliente', () => {
       expect((await hook({ id: 'evt-3', type: 'payment.approved', provider_ref: pr, amount_cents: m2.a })).json.outcome).toBe('approved');
       expect((await hook({ id: 'evt-4', type: 'payment.refunded', provider_ref: pr })).json.outcome).toBe('refunded');
       expect((await sb.pool.query(`select status from payments where id=$1`, [m2.id])).rows[0].status).toBe('refunded');
-      // PIX → cartão (mesmo valor) e cancelamento da recorrência pelo cliente.
-      const okCard = { token: 'demo_ok_abcdefgh12345678', brand: 'visa', last4: '1111', exp_month: 12, exp_year: 2031, holder: 'PAULO PIX' };
+      // Sem recorrência no cartão: troca de PIX para cartão/boleto e cancelamento de recorrência não existem para o cliente.
       expect((await act(P.tk, { action: 'method_change', method: 'boleto' })).status).toBe(409);
-      expect((await act(P.tk, { action: 'method_change', method: 'cartao', card: okCard })).status).toBe(200);
-      expect((await sb.pool.query(`select count(*)::int n from payments where quote_id=$1 and kind='monthly' and status='awaiting' and method<>'cartao'`, [P.qid])).rows[0].n).toBe(0);
-      expect((await act(P.tk, { action: 'card_cancel' })).status).toBe(200);
-      expect((await sb.pool.query(`select status from payment_subscriptions where quote_id=$1`, [P.qid])).rows[0].status).toBe('cancelled');
+      expect((await act(P.tk, { action: 'card_cancel' })).status).toBe(409);
       expect((await sb.pool.query(`select payment_method from quotes where id=$1`, [P.qid])).rows[0].payment_method).toBe('pix');
       // Cancelamento do serviço do veículo e devolução do equipamento em comodato.
       await expect(asUser(FIN, `select public.staff_cancel_vehicle($1, 'Pedido do cliente', false)`, [vid])).rejects.toThrow(/permission denied/);

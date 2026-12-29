@@ -1,6 +1,10 @@
 {
  "cenario": "boleto",
- "token": "a81CLzG5k5W_69XOdS4HgUfu_FvCdc5IBPeIwiuOTXk",
+ "adesao_forma": "Boleto bancário",
+ "mensalidades": "Boleto bancário",
+ "parcelas": null,
+ "plano": null,
+ "token": "1nTSYBM41cFre5i98EAyWzTgXsXOFga8NTy_3cYHvwg",
  "adesao": 14990,
  "boleto_line": true,
  "pix": false,
@@ -10,9 +14,9 @@
   "outcome": "approved"
  },
  "dia_vencimento_exibido": true,
- "confirmacao_ms": 694,
+ "confirmacao_ms": 704,
  "cliques": {
-  "boleto": 39
+  "boleto": 41
  },
  "erros": []
 }

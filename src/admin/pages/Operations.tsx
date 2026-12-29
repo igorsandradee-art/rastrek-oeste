@@ -375,7 +375,7 @@ export function CustomerSheet({ c, onClose, onEdit }: { c: any; onClose: () => v
   useEffect(() => {
     (async () => {
       const [quotes, vehicles, payments, tickets, stock] = await Promise.all([
-        supabase.from('quotes').select('id,code,quote_status,contract_status,payment_status,payment_method,term_months,adhesion_total_cents,monthly_total_cents,contract_total_cents,created_at,whatsapp').eq('customer_id', c.id).order('created_at'),
+        supabase.from('quotes').select('id,code,quote_status,contract_status,payment_status,payment_method,adhesion_method,term_months,adhesion_total_cents,monthly_total_cents,contract_total_cents,created_at,whatsapp').eq('customer_id', c.id).order('created_at'),
         supabase.from('vehicles').select('*').eq('customer_id', c.id).order('created_at'),
         supabase.from('payments').select('id,quote_id,vehicle_id,kind,installment,amount_cents,due_date,status,approved_at,method,boleto_line,pix_payload,dunning_stage,last_attempt_status,simulated').eq('customer_id', c.id).order('due_date'),
         supabase.from('tickets').select('id,protocol,title,status,created_at').eq('customer_id', c.id).order('created_at', { ascending: false }),
@@ -386,7 +386,7 @@ export function CustomerSheet({ c, onClose, onEdit }: { c: any; onClose: () => v
       const [contracts, installs, subs] = ids.length ? await Promise.all([
         supabase.from('contracts').select('quote_id,status,validation_code,template_version,accepted_at').in('quote_id', ids).then((r) => r.data ?? []),
         supabase.from('installations').select('quote_id,status,scheduled_date,scheduled_time').in('quote_id', ids).then((r) => r.data ?? []),
-        can('owner', 'financial') ? supabase.from('payment_subscriptions').select('quote_id,status,card_brand,card_last4,failed_count').in('quote_id', ids).then((r) => r.data ?? []) : Promise.resolve([])]) : [[], [], []];
+        can('owner', 'financial') ? supabase.from('card_installment_plans').select('quote_id,status,installments,installment_cents,total_cents,refund_requested_cents,refunded_cents,card_last4').in('quote_id', ids).in('status', ['authorized', 'partially_refunded', 'refunded']).then((r) => r.data ?? []) : Promise.resolve([])]) : [[], [], []];
       const events = ids.length ? (await supabase.from('quote_events').select('type,message,created_at').in('quote_id', ids).order('created_at', { ascending: false }).limit(200)).data ?? [] : [];
       setD({ quotes: quotes.data ?? [], vehicles: vehicles.data ?? [], payments: payments.data ?? [], tickets: tickets.data ?? [], stock: stock.data ?? [], fin, events, contracts, installs, subs });
     })();
@@ -435,12 +435,13 @@ export function CustomerSheet({ c, onClose, onEdit }: { c: any; onClose: () => v
           const ct = d.contracts.find((x: any) => x.quote_id === q.id); const ins = d.installs.find((x: any) => x.quote_id === q.id); const sub = d.subs.find((x: any) => x.quote_id === q.id);
           return (
             <li key={q.id} className="rounded-xl border border-white/10 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono text-xs">{q.code}</span><span className="text-xs text-ink-400">{q.term_months} meses · {fmtBRL(q.monthly_total_cents ?? 0)}/mês · {PAYM[q.payment_method] ?? 'forma não escolhida'}</span></div>
+              <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-mono text-xs">{q.code}</span><span className="text-xs text-ink-400">{q.term_months} meses · adesão {fmtBRL(q.adhesion_total_cents ?? 0)} ({PAYM[q.adhesion_method ?? q.payment_method] ?? '—'}{q.adhesion_method === 'cartao' ? ' à vista' : ''}) · {fmtBRL(q.monthly_total_cents ?? 0)}/mês ({q.payment_method === 'cartao' ? 'cartão parcelado' : PAYM[q.payment_method] ?? 'forma não escolhida'})</span></div>
               <p className="mt-1 text-xs text-ink-300">Contrato: {ct ? (ct.status === 'accepted' ? `aceito em ${fmtDate(ct.accepted_at, true)}` : 'aguardando aceite') + ` · v${ct.template_version} · ${ct.validation_code ?? ''}` : 'não emitido'}
                 {' · '}Adesão: {statusText('payment_status', q.payment_status)}{' · '}Instalação: {ins ? statusText('installation_status', ins.status) : 'não liberada'}
-                {sub && ` · Cartão ${sub.card_last4 ?? ''}: ${sub.status === 'active' ? 'recorrência ativa' : sub.status === 'past_due' ? 'em atraso' : sub.status === 'cancelled' ? 'recorrência cancelada' : 'pendente'}`}</p>
+                {sub ? ` · Cartão final ${sub.card_last4 ?? ''}: ${sub.installments}x ${fmtBRL(sub.installment_cents)}, autorizado ${fmtBRL(sub.total_cents)}${Number(sub.refunded_cents) ? `, estornado ${fmtBRL(sub.refunded_cents)}` : ''}${Number(sub.refund_requested_cents) > Number(sub.refunded_cents) ? `, estorno pendente ${fmtBRL(Number(sub.refund_requested_cents) - Number(sub.refunded_cents))}` : ''}`
+                  : q.payment_method === 'cartao' && q.payment_status === 'approved' ? ' · Parcelado no cartão: aguardando autorização do cliente' : ''}</p>
               <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="dark" onClick={() => go(`/admin/novo-cliente?q=${q.id}`)}>Continuar no fluxo guiado</Button><Button size="sm" variant="ghost" onClick={() => go(`/admin/orcamentos/${q.id}`)}>Abrir orçamento</Button>
-                {sub?.status === 'active' && can('owner', 'financial', 'commercial') && isDemo && <Button size="sm" variant="ghost" loading={busy} onClick={() => confirm('Cancelar a cobrança automática no cartão? As próximas mensalidades passam para PIX, com o mesmo valor.') && run(() => api('admin/billing/method', { auth: true, body: { tenant_id: tenant!.id, quote_id: q.id, action: 'card_cancel' } }), 'Recorrência cancelada; próximas mensalidades por PIX.')}>Cancelar recorrência</Button>}</div>
+                {!sub && q.payment_method === 'cartao' && q.payment_status === 'approved' && can('owner', 'financial', 'commercial') && isDemo && <Button size="sm" variant="ghost" loading={busy} onClick={() => confirm('Passar as mensalidades para PIX? O valor é recalculado e a alteração fica registrada no contrato.') && run(() => api('admin/billing/method', { auth: true, body: { tenant_id: tenant!.id, quote_id: q.id, method: 'pix' } }), 'Mensalidades por PIX. Instalação liberada.')}>Mensalidades por PIX</Button>}</div>
             </li>
           );
         })}</ul>

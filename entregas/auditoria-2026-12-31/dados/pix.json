@@ -1,6 +1,12 @@
 {
  "cenario": "pix",
- "token": "C2aF67lcnuNKo9Ny3YaBJ9FqMrHlOLfc-cek-UakZzI",
+ "adesao_forma": "PIX",
+ "mensalidades": "Cartão de crédito parcelado",
+ "plano": {
+  "limite_insuficiente": "Limite insuficiente para R$ 1.561,70. Tente outro cartão ou escolha boleto ou PIX para as mensalidades.",
+  "troca_para_pix_ms": 141
+ },
+ "token": "Jbuey0bwi9WxfSqzoapHxkOrziyQX_WRXyqnfTOmm7I",
  "adesao": 14990,
  "boleto_line": false,
  "pix": true,
@@ -10,9 +16,9 @@
   "outcome": "approved"
  },
  "dia_vencimento_exibido": false,
- "confirmacao_ms": 2828,
+ "confirmacao_ms": 2345,
  "cliques": {
-  "pix": 39
+  "pix": 47
  },
  "erros": []
 }

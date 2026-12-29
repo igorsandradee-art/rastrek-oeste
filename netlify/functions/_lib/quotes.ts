@@ -4,8 +4,8 @@ import { normalizePhone, isCPF, isCNPJ, onlyDigits, isEmail, isPlate, normalizeP
 import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
 import { renderContract, REQUIRED_FIELDS, canonicalJson } from '../../../src/shared/contract';
 import { fmtBRL } from '../../../src/shared/money';
-import { isPayMethod, enabledMethods, PAY_LABEL, paymentTermsText, needsDueDay, type PayMethod } from '../../../src/shared/payments';
-import { authorizeCard, updateCard, issueBoleto, issuePix, issueAdhesion, changeMethod, cancelCardRecurrence, gatewayFor, paymentSettings, parseCard, tenantIsDemo } from './billing';
+import { isPayMethod, enabledMethods, PAY_LABEL, ADHESION_LABEL, paymentTermsText, needsDueDay, type PayMethod } from '../../../src/shared/payments';
+import { authorizeCard, updateCard, issueBoleto, issuePix, issueAdhesion, authorizeCardPlan, cardPlanFor, hasActiveCardPlan, releaseInstallation, gatewayFor, paymentSettings, parseCard, tenantIsDemo } from './billing';
 
 type Tenant = { id: string; slug: string; name: string; code_prefix: string };
 const PARTNER_LINKS = ['none', 'xgs', 'marte', 'combo'] as const;
@@ -249,7 +249,8 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
   const dd = Number(q.contract_data?.due_day);
   // Boleto: dia escolhido pelo cliente. Cartão e PIX: definido automaticamente (dia da ativação de cada veículo ou dia fixo configurado).
   const autoDue = !!q.payment_method && q.payment_method !== 'boleto';
-  const due = dd >= 1 && dd <= 31 ? `Todo dia ${dd}${dd > 28 ? ' (nos meses sem esse dia, no último dia do mês)' : ''}` : autoDue ? 'Mensal, no mesmo dia da ativação de cada veículo (nos meses sem esse dia, no último dia do mês)' : '';
+  const due = q.payment_method === 'cartao' ? `Parcelas mensais na fatura do cartão de crédito (${Math.max(1, Number(q.term_months) - 1)} parcelas; data da 1ª parcela conforme o emissor do cartão)`
+    : dd >= 1 && dd <= 31 ? `Todo dia ${dd}${dd > 28 ? ' (nos meses sem esse dia, no último dia do mês)' : ''}` : autoDue ? 'Mensal, no mesmo dia da ativação de cada veículo (nos meses sem esse dia, no último dia do mês)' : '';
   const prem = vehicles.filter((v) => (v.tier ?? q.selected_tier) === 'premium');
   const premLabel = (v: any) => v.plate ?? ([v.brand_name, v.model_name].filter(Boolean).join(' ') || v.category_name || 'veículo');
   const guincho = !vehicles.length ? '' : prem.length
@@ -276,8 +277,11 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
 function payVars(q: any) {
   const m: PayMethod | null = isPayMethod(q.payment_method) ? q.payment_method : null;
   const dd = Number(q.contract_data?.due_day) || null;
-  const forma = m ? PAY_LABEL[m] : ''; const cond = m ? paymentTermsText(m, dd, q.term_months) : '';
-  return { 'pagamento.forma': forma, 'pagamento.condicoes': cond, formaPagamento: forma, condicoesPagamento: cond };
+  const ad: PayMethod | null = isPayMethod(q.adhesion_method) ? q.adhesion_method : null;
+  const forma = m ? `Adesão: ${ADHESION_LABEL[ad ?? m]}. Mensalidades: ${PAY_LABEL[m]}` : ''; const cond = m ? paymentTermsText(m, m === 'cartao' ? null : dd, q.term_months, ad ?? m) : '';
+  const n = Math.max(1, Number(q.term_months) - 1); const mt = Number(q.monthly_total_cents ?? 0);
+  const parc = m === 'cartao' && mt > 0 ? `${n}x de R$ ${num(mt)} — valor total autorizado no cartão R$ ${num(mt * n)} (limite comprometido; sem a adesão e sem a 1ª mensalidade grátis)` : '';
+  return { 'pagamento.forma': forma, 'pagamento.condicoes': cond, formaPagamento: forma, condicoesPagamento: cond, 'pagamento.parcelamento': parc, parcelamentoCartao: parc };
 }
 
 export function contractVars(q: any, bundle: any, customer: any, vehicles: any[], meta?: ContractMeta) {
@@ -319,7 +323,7 @@ async function tryPrepareContract(q: any) {
   const rendered = renderContract(tpl.data.body, vars); const missing = rendered.missing; let text = rendered.text;
   // O modelo sem campo de forma de pagamento recebe um anexo com os dados registrados na contratação (não é cláusula nova).
   if (vars.formaPagamento && !/pagamento\.forma|formaPagamento|pagamento\.condicoes|condicoesPagamento/.test(tpl.data.body))
-    text += `\n\nANEXO — FORMA DE PAGAMENTO ESCOLHIDA (registro dos dados informados na contratação)\nForma de pagamento: ${vars.formaPagamento}\nAdesão: R$ ${vars.valorAdesao}\nMensalidade total: R$ ${vars.valorTotalMensalidade}\nVencimento das mensalidades: ${vars.dataVencimento}\nCondições: ${vars.condicoesPagamento}`;
+    text += `\n\nANEXO — FORMA DE PAGAMENTO ESCOLHIDA (registro dos dados informados na contratação)\nForma de pagamento: ${vars.formaPagamento}\nAdesão: R$ ${vars.valorAdesao}\nMensalidade total: R$ ${vars.valorTotalMensalidade}${vars.parcelamentoCartao ? `\nParcelamento no cartão: ${vars.parcelamentoCartao}` : ''}\nVencimento das mensalidades: ${vars.dataVencimento}\nCondições: ${vars.condicoesPagamento}`;
   const gaps = missing.filter((k) => REQUIRED_FIELDS.includes(k));
   if (gaps.length) { // nunca gera contrato com dado essencial ausente
     const msg = `${q.code}: ${gaps.join(', ')}`;
@@ -336,23 +340,33 @@ async function tryPrepareContract(q: any) {
   return true;
 }
 
-/** Formas de pagamento disponíveis com o preço final de cada uma (para a escolha) e o cartão cadastrado (somente bandeira e final). */
+/** Formas de pagamento: adesão (independente) e mensalidades, com o preço final de cada uma e, no cartão, o parcelado (parcelas, total e limite). */
 async function paymentInfo(q: any, items: any[]) {
   const sb = db();
-  const [cfg, sub] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('payment_subscriptions').select('status,card_brand,card_last4,card_exp_month,card_exp_year,failed_count').eq('quote_id', q.id).maybeSingle()]);
+  const [cfg, sub, plans] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('payment_subscriptions').select('status,card_brand,card_last4,card_exp_month,card_exp_year,failed_count').eq('quote_id', q.id).maybeSingle(),
+    sb.from('card_installment_plans').select('status,installments,installment_cents,total_cents,first_installment_days,card_brand,card_last4,authorized_at,reason,refunded_cents,provider,simulated').eq('quote_id', q.id).order('created_at', { ascending: false }).limit(5)]);
   const ps = await paymentSettings(q.tenant_id);
   const tier = (q.selected_tier ?? 'mixed') as PlanKey;
   const keyed = items.map((i: any, idx: number) => ({ key: `i${idx}`, category_id: i.category_id, quantity: i.quantity, year: i.year ?? null }));
-  const options = q.contract_status !== 'data_pending' ? [] : enabledMethods(ps).map((m) => {
+  let online = false; let caps: any = null; try { caps = (await gatewayFor(q.tenant_id)).capabilities; online = true; } catch { /* bloqueado */ }
+  const choosing = q.contract_status === 'data_pending' || (q.payment_method === 'cartao' && q.payment_status === 'approved' && q.installation_status === 'not_released');
+  const options = !choosing ? [] : await Promise.all(enabledMethods(ps).map(async (m) => {
     const t = q.is_manual ? q.pricing.tiers[tier] ?? q.pricing.tiers.mixed
       : (pricingBundle(cfg, keyed, q.channel, q.term_months, q.plan_selection ?? null, undefined, m).pub.tiers as any)[tier];
-    return { method: m, label: PAY_LABEL[m], preferred: m === ps.preferred, monthly: t?.monthly ?? null, adhesion: t?.adhesion ?? null };
-  });
-  let online = false; try { await gatewayFor(q.tenant_id); online = true; } catch { /* bloqueado */ }
-  const same = !ps.rules.some((r) => (r.method === 'cartao' || r.method === 'pix') && r.value !== 0);
-  const switchable = online && q.contract_status === 'accepted' && same;
-  return { selected: q.payment_method ?? null, options, online, retry: ps.retry,
-    can_switch_pix: switchable && q.payment_method === 'cartao' && ps.methods.pix.enabled, can_switch_card: switchable && q.payment_method === 'pix' && ps.methods.cartao.enabled,
+    const plan = m === 'cartao' && t?.monthly != null ? await cardPlanFor(q, t.monthly) : null;
+    return { method: m, label: PAY_LABEL[m], preferred: m === ps.preferred, monthly: t?.monthly ?? null, adhesion: t?.adhesion ?? null, plan };
+  }));
+  const active = (plans.data ?? []).find((p: any) => ['authorized', 'partially_refunded', 'refunded'].includes(p.status)) ?? null;
+  const lastTry = (plans.data ?? [])[0] ?? null;
+  const planNow = q.payment_method === 'cartao' && q.contract_status === 'accepted' ? await cardPlanFor(q) : null;
+  return { selected: q.payment_method ?? null, adhesion_method: q.adhesion_method ?? q.payment_method ?? null,
+    adhesion_options: q.contract_status !== 'data_pending' ? [] : enabledMethods(ps).map((m) => ({ method: m, label: ADHESION_LABEL[m] })),
+    options, online, retry: ps.retry,
+    provider: caps ? { name: caps.provider, confirmed: caps.confirmed, note: caps.note, first_installment_days: caps.first_installment_days } : null,
+    card_plan: active ? { ...active } : null, card_plan_last: lastTry && !active ? { status: lastTry.status, reason: lastTry.reason, last4: lastTry.card_last4 } : null,
+    card_plan_offer: planNow,
+    needs_card_plan: q.payment_method === 'cartao' && q.payment_status === 'approved' && !active,
+    can_switch_pix: false, can_switch_card: false,
     card: sub.data ? { status: sub.data.status, brand: sub.data.card_brand, last4: sub.data.card_last4, exp: `${String(sub.data.card_exp_month).padStart(2, '0')}/${String(sub.data.card_exp_year).slice(-2)}`, failed: sub.data.failed_count } : null };
 }
 
@@ -479,7 +493,7 @@ function vehicleFields(v: any) {
     renavam: optStr(v.renavam, 20), engine: optStr(v.engine, 40), nickname: optStr(v.nickname, 40) } };
 }
 
-const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm', 'card_authorize', 'card_update', 'boleto_issue', 'pix_issue', 'method_change', 'card_cancel',
+const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm', 'card_authorize', 'card_update', 'card_plan_authorize', 'boleto_issue', 'pix_issue', 'method_change', 'card_cancel',
   'submit_vehicle', 'vehicle_doc_upload_url', 'vehicle_doc_confirm']);
 /** Bloqueado salvo se BLOCK_CONTRACTING=false for definido explicitamente. */
 export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true') !== 'false';
@@ -633,11 +647,22 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       const uf = str(p.address_state, 2).toUpperCase(); if (!/^[A-Z]{2}$/.test(uf)) errs.push('UF inválida');
       const ps = await paymentSettings(tenantId);
       const payMethod = body.payment_method;
-      if (!isPayMethod(payMethod) || !ps.methods[payMethod].enabled) errs.push('Escolha a forma de pagamento');
+      if (!isPayMethod(payMethod) || !ps.methods[payMethod].enabled) errs.push('Escolha a forma de pagamento das mensalidades');
+      // Adesão: forma própria, independente das mensalidades (sem escolha explícita, segue a das mensalidades).
+      const adMethod = body.adhesion_method == null || body.adhesion_method === '' ? payMethod : body.adhesion_method;
+      if (!isPayMethod(adMethod) || !ps.methods[adMethod].enabled) errs.push('Escolha a forma de pagamento da adesão');
       // Preço final da forma escolhida (ex.: boleto) antes de registrar veículos e contrato.
       if (!errs.length && !q.is_manual && payMethod !== q.payment_method) await reprice(q, { payMethod: payMethod as PayMethod });
       else if (!errs.length && q.is_manual) must(await sb.from('quotes').update({ payment_method: payMethod }).eq('id', q.id));
       q.payment_method = payMethod;
+      if (!errs.length) { must(await sb.from('quotes').update({ adhesion_method: adMethod }).eq('id', q.id)); q.adhesion_method = adMethod; }
+      // Cartão parcelado: só se o provedor e a empresa aceitarem a quantidade de parcelas (caso contrário, boleto ou PIX).
+      if (!errs.length && payMethod === 'cartao') {
+        let online = true; try { await gatewayFor(tenantId); } catch { online = false; }
+        const mt = (await sb.from('quotes').select('monthly_total_cents').eq('id', q.id).single()).data as any;
+        const plan = await cardPlanFor(q, Number(mt?.monthly_total_cents ?? 0));
+        if (online && !plan.ok) errs.push(`${plan.reason}. Escolha boleto ou PIX para as mensalidades`);
+      }
       const items = must(await sb.from('quote_items').select('*').eq('quote_id', q.id).order('sort')) as any[];
       const expected = items.reduce((s, i) => s + i.quantity, 0);
       // Veículos podem ser cadastrados agora ou depois da aprovação do pagamento (ficha individual).
@@ -697,8 +722,11 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       }
       const fresh = (await sb.from('quotes').select('pricing,selected_tier,adhesion_total_cents,monthly_total_cents,contract_total_cents').eq('id', q.id).single()).data as any;
       Object.assign(q, fresh);
-      const payment_terms = { method: payMethod, label: PAY_LABEL[payMethod as PayMethod], adhesion_cents: fresh.adhesion_total_cents, monthly_cents: fresh.monthly_total_cents,
-        due_day: dueDay, first_month_free: true, per_vehicle: true, text: paymentTermsText(payMethod as PayMethod, dueDay, q.term_months) };
+      const n = Math.max(1, Number(q.term_months) - 1);
+      const payment_terms = { method: payMethod, label: PAY_LABEL[payMethod as PayMethod], adhesion_method: q.adhesion_method, adhesion_label: ADHESION_LABEL[q.adhesion_method as PayMethod],
+        adhesion_cents: fresh.adhesion_total_cents, monthly_cents: fresh.monthly_total_cents, due_day: payMethod === 'cartao' ? null : dueDay, first_month_free: true, per_vehicle: true,
+        ...(payMethod === 'cartao' ? { card_plan: { installments: n, installment_cents: fresh.monthly_total_cents, total_cents: Number(fresh.monthly_total_cents) * n } } : {}),
+        text: paymentTermsText(payMethod as PayMethod, payMethod === 'cartao' ? null : dueDay, q.term_months, q.adhesion_method as PayMethod) };
       must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, due_day: dueDay, payment_method: payMethod, payment_terms, submitted_at: new Date().toISOString() } }).eq('id', q.id));
       q.customer_id = customerId; q.contract_data = { ...(q.contract_data ?? {}), due_day: dueDay, payment_method: payMethod, payment_terms };
       const ready = await tryPrepareContract(q);
@@ -732,7 +760,7 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       must(await sb.from('contracts').update({ status: 'accepted', accepted_at: at, accepted_ip_hash: meta.ip_hash, accepted_user_agent: meta.user_agent.slice(0, 300),
         accepted_name: acceptedName, accepted_document: doc, evidence, evidence_sha256: sha256(canonicalJson(evidence)) }).eq('id', c.id));
       const txid = `${q.code}ADS`.replace(/[^A-Za-z0-9]/g, '').slice(0, 25);
-      const method: PayMethod = isPayMethod(q.payment_method) ? q.payment_method : 'pix';
+      const method: PayMethod = isPayMethod(q.adhesion_method) ? q.adhesion_method : isPayMethod(q.payment_method) ? q.payment_method : 'pix';
       const pay = await sb.from('payments').insert({ tenant_id: tenantId, quote_id: q.id, contract_id: c.id, customer_id: q.customer_id, kind: 'adhesion', installment: 0,
         amount_cents: q.adhesion_total_cents, txid, method }).select('*').single();
       if (pay.error && pay.error.code !== '23505') throw new HttpError(500, 'Falha ao gerar pagamento');
@@ -741,28 +769,29 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       if (pay.data) { try { await issueAdhesion(q, pay.data); } catch (e) { console.error('adesão', e); } }
       must(await sb.from('quotes').update({ contract_status: 'accepted', payment_status: 'awaiting', pipeline_stage: 'pagamento' }).eq('id', q.id));
       await logEvent(tenantId, q.id, 'contract_accepted', 'Contrato aceito eletronicamente', { sha256: c.body_sha256 });
-      await notify(tenantId, 'contract_accepted', 'Contrato aceito', `${acceptedName} — ${q.code}. Aguardando pagamento da adesão (${PAY_LABEL[method]}).`, `/admin/orcamentos/${q.id}`);
+      await notify(tenantId, 'contract_accepted', 'Contrato aceito', `${acceptedName} — ${q.code}. Aguardando pagamento da adesão (${ADHESION_LABEL[method]}).`, `/admin/orcamentos/${q.id}`);
       return { ok: true };
     }
     case 'card_authorize':
     case 'card_update': {
       await requireVerify(q, verify);
-      if (q.payment_method !== 'cartao') throw new HttpError(409, 'A forma de pagamento escolhida não é cartão');
+      if (action === 'card_update') return updateCard(q, parseCard(body));
+      if ((q.adhesion_method ?? q.payment_method) !== 'cartao') throw new HttpError(409, 'A forma de pagamento da adesão não é cartão');
       const card = parseCard(body);
-      if (action === 'card_authorize') {
-        if (q.contract_status !== 'accepted') throw new HttpError(409, 'Assine o contrato antes do pagamento');
-        await rateLimit(`card:${q.id}`, 8, 3600);
-        return authorizeCard(q, card);
-      }
-      await rateLimit(`cardupd:${q.id}`, 8, 3600);
-      return updateCard(q, card);
+      if (q.contract_status !== 'accepted') throw new HttpError(409, 'Assine o contrato antes do pagamento');
+      await rateLimit(`card:${q.id}`, 8, 3600);
+      return authorizeCard(q, card);
+    }
+    case 'card_plan_authorize': {
+      await requireVerify(q, verify);
+      await rateLimit(`cardplan:${q.id}`, 8, 3600);
+      return authorizeCardPlan(q, body.use_saved === true ? null : parseCard(body));
     }
     case 'boleto_issue': {
       await requireVerify(q, verify);
-      if (q.payment_method !== 'boleto') throw new HttpError(409, 'A forma de pagamento escolhida não é boleto');
       await rateLimit(`boleto:${q.id}`, 20, 3600);
       const pay = (await sb.from('payments').select('*').eq('id', str(body.payment_id, 40)).eq('quote_id', q.id).maybeSingle()).data as any;
-      if (!pay || pay.status !== 'awaiting') throw new HttpError(409, 'Esta cobrança não está em aberto');
+      if (!pay || pay.status !== 'awaiting' || pay.method !== 'boleto') throw new HttpError(409, 'Esta cobrança não está em aberto');
       return { ok: true, ...(await issueBoleto(q, pay, await gatewayFor(tenantId))) };
     }
     case 'pix_issue': {
@@ -777,10 +806,29 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       await requireVerify(q, verify);
       if (q.contract_status !== 'accepted') throw new HttpError(409, 'Disponível depois da contratação');
       await rateLimit(`method:${q.id}`, 6, 3600);
-      if (action === 'card_cancel') return cancelCardRecurrence(q, staff ? 'equipe' : 'cliente');
+      // Mensalidades já parceladas no cartão: cancelamento e estorno somente pela equipe (financeiro).
+      if (await hasActiveCardPlan(q.id)) throw new HttpError(409, 'As mensalidades já estão parceladas no cartão. Cancelamento e estorno são feitos pela equipe Rastrek.');
+      if (action === 'card_cancel') throw new HttpError(409, 'Não há cobrança recorrente no cartão');
+      // Antes da autorização do parcelado (ex.: limite insuficiente): mensalidades passam para boleto ou PIX, com o preço da nova forma confirmado pelo cliente.
       const to = str(body.method, 10);
-      if (to !== 'cartao' && to !== 'pix') throw new HttpError(409, 'Esta troca muda o valor da mensalidade. Fale com a equipe Rastrek.');
-      return changeMethod(q, to, to === 'cartao' ? parseCard(body) : null, staff ? 'equipe' : 'cliente');
+      if (q.payment_method !== 'cartao' || (to !== 'pix' && to !== 'boleto')) throw new HttpError(409, 'Troca indisponível. Fale com a equipe Rastrek.');
+      const ps = await paymentSettings(tenantId);
+      if (!ps.methods[to].enabled) throw new HttpError(409, 'Forma de pagamento indisponível');
+      const dueDay = to === 'boleto' ? Number(body.due_day) : ps.auto_due_day;
+      if (to === 'boleto' && !ps.due_days.includes(dueDay as number)) throw new HttpError(422, 'Escolha o dia de vencimento do boleto');
+      const before = Number(q.monthly_total_cents);
+      if (!q.is_manual) await reprice(q, { payMethod: to }); else must(await sb.from('quotes').update({ payment_method: to }).eq('id', q.id));
+      const fresh = (await sb.from('quotes').select('monthly_total_cents,adhesion_total_cents,term_months,adhesion_method').eq('id', q.id).single()).data as any;
+      if (body.confirm_monthly != null && Number(body.confirm_monthly) !== Number(fresh.monthly_total_cents)) {
+        if (!q.is_manual) await reprice(q, { payMethod: 'cartao' });
+        throw new HttpError(409, 'O valor da mensalidade mudou. Recarregue a página e confira.');
+      }
+      const terms = { ...(q.contract_data?.payment_terms ?? {}), method: to, label: PAY_LABEL[to as PayMethod], monthly_cents: fresh.monthly_total_cents, due_day: dueDay, card_plan: null,
+        text: paymentTermsText(to as PayMethod, dueDay, fresh.term_months, fresh.adhesion_method), changed_after_acceptance: { from: 'cartao', at: new Date().toISOString(), by: staff ? 'equipe' : 'cliente', monthly_before: before } };
+      must(await sb.from('quotes').update({ payment_method: to, contract_data: { ...(q.contract_data ?? {}), due_day: dueDay, payment_method: to, payment_terms: terms } }).eq('id', q.id));
+      await logEvent(tenantId, q.id, 'payment_method_changed', `Mensalidades: cartão parcelado → ${PAY_LABEL[to as PayMethod]} (${staff ? 'equipe' : 'cliente'}), ${fmtBRL(before)} → ${fmtBRL(Number(fresh.monthly_total_cents))}/mês. Registro de alteração após o aceite (aditivo pendente de revisão jurídica).`, { to, due_day: dueDay }, staff ? 'staff' : 'client');
+      await releaseInstallation({ id: q.id });
+      return { ok: true, monthly_cents: fresh.monthly_total_cents };
     }
     case 'proof_upload_url': {
       await requireVerify(q, verify);

@@ -1,16 +1,20 @@
 {
  "cenario": "frota",
- "token": "8cfnVbn0mZMHcAmvMTVlgeyrAqxpJ6PRi6IjXiwqsOQ",
+ "adesao_forma": "PIX",
+ "mensalidades": "Boleto bancário",
+ "parcelas": null,
+ "plano": null,
+ "token": "bPG-rOzhU90AD_Yy8mW5stFG-CMMVFH6S0D4rDKYbr0",
  "adesao": 224850,
- "boleto_line": true,
- "pix": false,
+ "boleto_line": false,
+ "pix": true,
  "webhook": {
   "status": 200,
   "ok": true,
   "outcome": "approved"
  },
  "dia_vencimento_exibido": true,
- "confirmacao_ms": 713,
+ "confirmacao_ms": 2844,
  "cliques": {
   "frota": 25
  },

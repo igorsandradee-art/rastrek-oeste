@@ -1,23 +1,29 @@
 {
- "token": "LJ7eaJn-3sRlP4w4nQ3NhIwQC8DODKnkN4Vs5zEBjPY",
+ "token": "BNK4Y6C_jVWVX1AXjWNJbLxTjyR9FYLdI2Ms6KaUTs0",
  "metrics": {
   "clicks": {
-   "cartao": 57
+   "cartao": 70
   },
   "times": {
-   "simulador_carregamento": 728,
-   "gerar_proposta": 97,
-   "cadastro_para_contrato": 836,
-   "aceite_contrato": 1736,
-   "confirmacao_pagamento_cartao": 1886
+   "simulador_carregamento": 691,
+   "gerar_proposta": 99,
+   "cadastro_para_contrato": 859,
+   "aceite_contrato": 841,
+   "confirmacao_adesao_cartao": 1899,
+   "autorizacao_parcelado": 165
   },
-  "whatsapp": "https://wa.me/5577999990000?text=Ol%C3%A1!%20Tenho%20a%20proposta%20AT-2612-7EDTP%20da%20Rastrek%20Oeste%20e%20gostaria%20de%20falar%20com%20a%20equipe.",
+  "whatsapp": "https://wa.me/5577999990000?text=Ol%C3%A1!%20Tenho%20a%20proposta%20AT-2612-DCUAU%20da%20Rastrek%20Oeste%20e%20gostaria%20de%20falar%20com%20a%20equipe.",
+  "parcelas_na_escolha": null,
   "vencimento": {
    "cartao_mostra_dia": false,
    "boleto_mostra_dia": true,
    "precoCartao": "",
    "precoBoleto": ""
-  }
+  },
+  "tela_parcelado": "Parcelas na fatura | 23x de R$ 115,80 | Limite necessário no cartão | R$ 2.663,40 | 1ª mensalidade | Grátis",
+  "limite_insuficiente": "Limite insuficiente para R$ 2.663,40. Tente outro cartão ou escolha boleto ou PIX para as mensalidades.",
+  "recusa_parcelado": "não autorizada pelo emissor do cartão. Tente outro cartão ou escolha boleto ou PIX para as mensalidades.",
+  "resumo_cartao": null
  },
  "errors": []
 }

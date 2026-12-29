@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { priceQuote, toPublic } from '../src/shared/pricing';
-import { normalizePaymentSettings, methodSurcharge, enabledMethods, feeFor, demoTokenize, luhnOk, cardBrand, paymentTermsText, DEFAULT_PAYMENT_SETTINGS, type MethodPriceRule } from '../src/shared/payments';
+import { cardPlanQuote, repasseSchedule, PROVIDER_CAPS, normalizePaymentSettings, methodSurcharge, enabledMethods, feeFor, demoTokenize, luhnOk, cardBrand, paymentTermsText, DEFAULT_PAYMENT_SETTINGS, type MethodPriceRule } from '../src/shared/payments';
 import { makeCfg, CAT } from './fixtures';
 
 const one = (category_id: string, year = 2015) => [{ key: 'a', category_id, quantity: 1, year }];
@@ -80,9 +80,26 @@ describe('cartão: tokenização de demonstração', () => {
     expect(() => demoTokenize({ number: '4111111111111111', holder: 'Maria', exp_month: 1, exp_year: 2020, cvv: '123' })).toThrow(/Validade/);
     expect(() => demoTokenize({ number: '4111111111111111', holder: 'Maria', exp_month: 12, exp_year: 2030, cvv: '1' })).toThrow(/segurança/);
   });
-  it('condições de cobrança registradas no contrato: sem cobrança antecipada, 1ª grátis, por veículo', () => {
-    const t = paymentTermsText('cartao', 10, 24);
-    expect(t).toMatch(/sem cobrança antecipada/); expect(t).toMatch(/1ª mensalidade grátis/); expect(t).toMatch(/dia 10/); expect(t).toMatch(/por veículo/);
+  it('condições de cobrança registradas no contrato: adesão à parte, cartão parcelado sem a 1ª grátis, boleto/PIX por veículo', () => {
+    const t = paymentTermsText('cartao', null, 24, 'pix');
+    expect(t).toMatch(/Adesão paga à parte.*PIX/); expect(t).toMatch(/23 mensalidades por veículo, sem a adesão e sem a 1ª mensalidade grátis/); expect(t).toMatch(/Não há outras cobranças recorrentes/);
+    expect(paymentTermsText('pix', null, 12)).toMatch(/1ª mensalidade grátis por veículo/);
+    expect(t).toMatch(/comprometendo o limite total/);
     expect(paymentTermsText('boleto', 5, 12)).toMatch(/segunda via/);
+  });
+  it('cartão parcelado: parcelas = prazo − 1, total sem adesão, limites do provedor e da empresa, repasse previsto', () => {
+    const cfg = DEFAULT_PAYMENT_SETTINGS.card_plan;
+    const a = cardPlanQuote(11580, 24, PROVIDER_CAPS.demo, cfg);
+    expect([a.ok, a.installments, a.installment_cents, a.total_cents, a.limit_cents]).toEqual([true, 23, 11580, 11580 * 23, 11580 * 23]);
+    expect(cardPlanQuote(5990, 12, PROVIDER_CAPS.demo, cfg).installments).toBe(11);
+    expect(cardPlanQuote(5990, 24, PROVIDER_CAPS.efi, cfg)).toMatchObject({ ok: false, reason: expect.stringMatching(/não confirmado/) }); // Efí: nada presumido
+    expect(cardPlanQuote(5990, 24, PROVIDER_CAPS.demo, { ...cfg, max_installments: 12 })).toMatchObject({ ok: false, reason: expect.stringMatching(/23x indisponível \(máximo 12x\)/) });
+    expect(cardPlanQuote(300, 12, PROVIDER_CAPS.demo, cfg).ok).toBe(false); // parcela mínima
+    const f = cardPlanQuote(10000, 12, PROVIDER_CAPS.demo, { ...cfg, fee_bp: 299, fee_fixed_cents: 50 });
+    expect([f.fee_cents, f.net_cents]).toEqual([Math.round(110000 * 0.0299) + 50, 110000 - Math.round(110000 * 0.0299) - 50]);
+    const r = repasseSchedule({ authorized_at: '2027-01-10', installments: 11, installment_cents: 10000, fee_cents: f.fee_cents, first_installment_days: 30, refunded_cents: 25000 });
+    expect([r[0].date, r[1].date, r.at(-1)!.gross, r.at(-3)!.gross, r.reduce((s, x) => s + x.gross, 0)]).toEqual(['2027-02-09', '2027-03-11', 0, 5000, 110000 - 25000]);
+    expect(Math.abs(r.reduce((s, x) => s + x.fee, 0) - Math.round((f.fee_cents * 85000) / 110000))).toBeLessThanOrEqual(11); // taxa proporcional ao que resta
+    expect(demoTokenize({ number: '4000000000009995', holder: 'Limite Teste', exp_month: 12, exp_year: 2030, cvv: '123' }).token).toMatch(/^demo_nolimit_/);
   });
 });

@@ -1,18 +1,24 @@
 {
  "cenario": "misto",
- "token": "wwTSYiTF2Qcmf1cWP3DEQIcF_rJ4iQN_zu1Y90C_Q-U",
+ "adesao_forma": "Boleto bancário",
+ "mensalidades": "Cartão de crédito parcelado",
+ "plano": {
+  "autorizacao_ms": 3883,
+  "resumo": null
+ },
+ "token": "ZtlAgW572MfmsxfSbKgvIt2LFu1ompZwKqF9dvZJmFE",
  "adesao": 45970,
- "boleto_line": false,
- "pix": true,
+ "boleto_line": true,
+ "pix": false,
  "webhook": {
   "status": 200,
   "ok": true,
   "outcome": "approved"
  },
  "dia_vencimento_exibido": false,
- "confirmacao_ms": 2339,
+ "confirmacao_ms": 692,
  "cliques": {
-  "misto": 58
+  "misto": 65
  },
  "erros": []
 }

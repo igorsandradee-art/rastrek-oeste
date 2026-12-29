@@ -1,6 +1,6 @@
 {
- "inicio": "RESUMO | Clientes ativos | 4 | Veículos ativos | 7 | 16 aguardando | Receita no período | R$ 3.984,70 | Recorrente: R$ 430,30/mês | Inadimplência | R$ 0,00 | 0 vencido(s) | Despesas/mês | R$ 162,30 | estimado | Lucro mensal | R$ 268,00 | estimado | Pendências prioritárias | 1 | Instalação a agendar | 16 | Veículos sem cadastro | Ver indicadores detalhados ›",
- "veiculos": "Veículos (2) | Financeiro | Histórico | TRX1A58 · Fiat Argo 2026 · Premium | IMEI 358999000000001 · chip 8955000000000000001 · próxima R$ 77,90 em 29/05/2027 | Ativo | Cancelar serviço | TOY5A90 · Honda CG 160 2015 · Essencial | IMEI 358999000000002 · chip 8955000000000000002 · equipamento devolvido | Inativo",
+ "inicio": "RESUMO | Clientes ativos | 4 | Veículos ativos | 7 | 16 aguardando | Receita no período | R$ 3.297,80 | Recorrente: R$ 437,30/mês | Inadimplência | R$ 0,00 | 0 vencido(s) | Despesas/mês | R$ 162,30 | estimado | Lucro mensal | R$ 275,00 | estimado | Pendências prioritárias | 1 | Instalação a agendar | 16 | Veículos sem cadastro | Ver indicadores detalhados ›",
+ "veiculos": "Veículos (2) | Financeiro | Histórico | TKW6A61 · Fiat Argo 2026 · Premium | IMEI 358999000000001 · chip 8955000000000000001 | Ativo | Cancelar serviço | TMI3A47 · Honda CG 160 2015 · Essencial | IMEI 358999000000002 · chip 8955000000000000002 · equipamento devolvido | Inativo",
  "adicionar_veiculos": "Novo cliente aberto na etapa Veículos com cadastro preenchido",
  "cliques": {
   "dono_ficha": 11
