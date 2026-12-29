@@ -46,6 +46,9 @@ export const efiGateway: PaymentGateway = {
   async issueBoleto() { throw new HttpError(503, 'Integração com o Banco Efí ainda não ativada'); },
 };
 
+export async function tenantIsDemo(tenantId: string) {
+  return !!((await db().from('tenants').select('is_demo').eq('id', tenantId).maybeSingle()).data as any)?.is_demo;
+}
 /** Somente a empresa de demonstração (tenants.is_demo) usa o provedor simulado; as demais seguem bloqueadas. */
 export async function gatewayFor(tenantId: string): Promise<PaymentGateway> {
   const t = (await db().from('tenants').select('is_demo').eq('id', tenantId).maybeSingle()).data as any;
@@ -159,7 +162,7 @@ export async function issueBoleto(q: any, pay: any, gw: PaymentGateway) {
   const vencido = due < today();
   const r = await gw.issueBoleto(Number(pay.amount_cents), vencido ? addDays(today(), 2) : due, { name: customer?.name ?? q.contact_name, document: customer?.document ?? '' });
   const reissue = !!pay.boleto_line;
-  must(await sb.from('payments').update({ method: 'boleto', boleto_line: r.line, boleto_issued_at: new Date().toISOString(), provider_ref: r.ref, ...(vencido ? { due_date: addDays(today(), 2) } : {}) }).eq('id', pay.id));
+  must(await sb.from('payments').update({ method: 'boleto', boleto_line: r.line, boleto_issued_at: new Date().toISOString(), provider_ref: r.ref, ...(vencido ? { due_date: addDays(today(), 2) } : !pay.due_date ? { due_date: due } : {}) }).eq('id', pay.id));
   must(await sb.from('payment_attempts').insert({ tenant_id: pay.tenant_id, payment_id: pay.id, method: 'boleto', amount_cents: Number(pay.amount_cents), status: 'issued',
     reason: reissue ? '2ª via' : null, provider_ref: r.ref, simulated: gw.simulated }));
   await logEvent(pay.tenant_id, pay.quote_id, 'boleto_issued', `${reissue ? '2ª via do boleto' : 'Boleto emitido'} — ${pay.kind === 'adhesion' ? 'adesão' : `mensalidade ${pay.installment}`} ${fmtBRL(Number(pay.amount_cents))}${gw.simulated ? ' (SIMULAÇÃO)' : ''}`, { payment_id: pay.id }, 'system');

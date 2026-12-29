@@ -186,7 +186,7 @@ export default function PaymentMethods() {
             <Field label="Tipo"><Select value={r.kind} onChange={(e) => updRule(i, { kind: e.target.value as any, value: 0 })}><option value="fixed">Valor (R$)</option><option value="percent">Percentual (%)</option></Select></Field>
             <Field label={r.kind === 'fixed' ? 'R$ por mês' : '% da mensalidade'}><Input inputMode="decimal" value={r.kind === 'fixed' ? centsTxt(r.value) : (r.value / 100).toString().replace('.', ',')}
               onChange={(e) => updRule(i, { value: r.kind === 'fixed' ? money(e.target.value) : Math.round(Number(e.target.value.replace(',', '.')) * 100) || 0 })} /></Field>
-            <Button variant="dark" aria-label="Remover regra" onClick={() => upd({ rules: ps.rules.filter((_, j) => j !== i) })} icon={<Trash2 className="size-4" />} />
+            <Button variant="dark" aria-label="Remover regra" onClick={() => upd({ rules: ps.rules.filter((_, j) => j !== i) })}><Trash2 className="size-4" /></Button>
           </div>
         ))}
         {!ps.rules.length && <p className="text-sm text-ink-400">Sem diferença de preço entre as modalidades.</p>}

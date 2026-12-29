@@ -5,7 +5,7 @@ import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
 import { renderContract, REQUIRED_FIELDS, canonicalJson } from '../../../src/shared/contract';
 import { fmtBRL } from '../../../src/shared/money';
 import { isPayMethod, enabledMethods, PAY_LABEL, paymentTermsText, type PayMethod } from '../../../src/shared/payments';
-import { authorizeCard, updateCard, issueBoleto, gatewayFor, paymentSettings, parseCard } from './billing';
+import { authorizeCard, updateCard, issueBoleto, gatewayFor, paymentSettings, parseCard, tenantIsDemo } from './billing';
 
 type Tenant = { id: string; slug: string; name: string; code_prefix: string };
 const PARTNER_LINKS = ['none', 'xgs', 'marte', 'combo'] as const;
@@ -395,7 +395,8 @@ export async function getProposal(token: string, verifyCode: string | null) {
     pricing: q.pricing,
     benefits: bundle.benefits, campaign: bundle.campaign,
     partnerValidation: pv.data ? { status: pv.data.status, due_at: pv.data.due_at } : null,
-    contracting: contractingBlocked() ? ((await isDemoTenant(q.tenant_id)) ? 'demo' : 'blocked') : 'real',
+    // Empresa de demonstração (banco ou lista do servidor) nunca é tratada como contratação real: documentos saem marcados.
+    contracting: (await tenantIsDemo(q.tenant_id)) ? 'demo' : contractingBlocked() ? ((await isDemoTenant(q.tenant_id)) ? 'demo' : 'blocked') : 'real',
     company: { tow_image_url: s.tow_image_url ?? null, tow_image_credit: s.tow_image_credit ?? null, name: s.brand_name, legal_name: bundle.tenant.legal_name, document: bundle.tenant.document, slogan: s.slogan, whatsapp: s.whatsapp,
       email: s.email, phone: s.phone, city: s.city, state: s.state, logo_url: s.logo_url, logo_light_url: s.logo_light_url,
       website: s.website, instagram: s.instagram, about: s.about_text, partner_validation_hours: s.partner_validation_hours, allowed_terms: s.allowed_terms },

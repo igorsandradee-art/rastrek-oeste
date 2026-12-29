@@ -88,7 +88,7 @@ export function CardPayment({ p, token, verify, onDone }: { p: Proposal; token: 
         <div><dt className="text-ink-400">Depois, todo mês</dt><dd className="text-xl font-bold">{monthly != null ? fmtBRL(monthly) : '—'}</dd></div>
       </dl>
       <p className="mt-3 text-xs text-ink-400">As mensalidades são cobradas uma por vez, no vencimento de cada veículo ativado. Nada é cobrado antecipadamente.</p>
-      {(err || pay.last_attempt_status === 'declined') && <Notice tone="error" className="mt-4" title="Pagamento não aprovado">{err ?? pay.last_attempt_reason} Confira os dados ou use outro cartão.</Notice>}
+      {(err || pay.last_attempt_status === 'declined') && <Notice tone="error" className="mt-4" title="Pagamento não aprovado">{err ?? `${pay.last_attempt_reason ?? "Pagamento não autorizado"}. Confira os dados ou use outro cartão.`}</Notice>}
       {!info.online && <Notice tone="warn" className="mt-4" title="Pagamento online ainda não disponível">Nossa equipe vai combinar o pagamento pelo WhatsApp.</Notice>}
       {info.online && <div className="mt-5"><CardForm submitLabel={`Pagar adesão de ${fmtBRL(pay.amount_cents)}`} busy={busy} onToken={submit} /></div>}
     </Card>
