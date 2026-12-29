@@ -13,9 +13,10 @@ const DEMO = import.meta.env.VITE_DEMO_MODE === 'true';
 import type { Proposal } from '@/lib/types';
 import { composeTier, normalizeSelection, type PublicTier, type Selection } from '@/shared/pricing';
 import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
+import { CardPayment, BoletoPayment, BillingCenter } from './proposal/PaymentSteps';
 import { VerifyGate, ContractDataForm, ContractAccept, PixPayment, InstallationStatus, VehicleRegistration, PreContractSummary, verifyKey } from './proposal/Steps';
 
-const journeyIndex = (s: string) => ({ proposal: 1, custom: 2, expired: 2, lost: 2, partner_pending: 3, partner_rejected: 3, contract_data: 3, awaiting_template: 4, contract_accept: 4, payment: 5, payment_review: 5, installation: 6, active: 6 }[s] ?? 1);
+const journeyIndex = (s: string) => ({ proposal: 1, custom: 2, expired: 2, lost: 2, partner_pending: 3, partner_rejected: 3, contract_data: 3, awaiting_template: 5, contract_accept: 5, payment: 6, payment_review: 6, installation: 7, active: 7 }[s] ?? 1);
 type Tiers = { essencial: PublicTier; premium: PublicTier; alternativeTerms: number[] };
 const allPremium = (tt: Tiers): Selection => Object.fromEntries(tt.premium.lines.map((l) => [l.key, l.appliedTier === 'premium' ? l.quantity : 0]));
 
@@ -32,7 +33,6 @@ function PlanRow({ item, idx, tt, count, onChange, editable }: { item: Proposal[
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{name}{qty > 1 && <span className="ml-1.5 text-gold-400">×{qty}</span>}</p>
           <p className="truncate text-xs text-ink-400">{item.category_name}{e && ` · Essencial ${fmtBRL(e.unitMonthly)}`}{pl && ` · Premium ${fmtBRL(pl.unitMonthly)}`}/mês por veículo</p>
-          {(e?.ageSurcharge ?? 0) > 0 && <p className="truncate text-[11px] text-ink-400">Inclui {fmtBRL(e!.ageSurcharge!)}/mês por ser veículo {item.year && new Date().getFullYear() - item.year <= 2 ? 'com até 2 anos' : 'de até 5 anos'}</p>}
         </div>
       </div>
       <div className="mt-3">
@@ -113,6 +113,7 @@ export default function ProposalPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [pdfMenu, setPdfMenu] = useState(false);
   const [acceptConv, setAcceptConv] = useState(false);
+  const [phase, setPhase] = useState<'dados' | 'pagamento'>('dados');
   const verify = sessionStorage.getItem(verifyKey(token)) ?? '';
 
   const load = useCallback(async () => {
@@ -224,7 +225,7 @@ export default function ProposalPage() {
       </header>
 
       <main className="mx-auto max-w-5xl px-4 pt-8">
-        <div className="mb-8"><JourneyProgress current={journeyIndex(stage)} done={stage === 'active'} /></div>
+        <div className="mb-8"><JourneyProgress current={stage === 'contract_data' && phase === 'pagamento' ? 4 : journeyIndex(stage)} done={stage === 'active'} /></div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -339,14 +340,16 @@ export default function ProposalPage() {
           <motion.div key={stage + String(p.verified)} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-8 space-y-4">
             {['contract_data', 'contract_accept', 'payment', 'payment_review', 'awaiting_template'].includes(stage) && <h2 className="text-xl font-bold">Contratação</h2>}
             {needsVerify && <VerifyGate token={token} onVerified={() => location.reload()} />}
-            {!needsVerify && stage === 'contract_data' && <ContractDataForm p={p} token={token} verify={verify} onDone={load} />}
+            {!needsVerify && stage === 'contract_data' && <ContractDataForm p={p} token={token} verify={verify} onDone={load} onPhase={setPhase} />}
             {stage === 'awaiting_template' && <Notice tone="info" title="Contrato em preparação">Recebemos seus dados. O contrato está sendo preparado pela nossa equipe e ficará disponível neste link para aceite. Avisaremos pelo WhatsApp.</Notice>}
             {!needsVerify && stage === 'contract_accept' && <PreContractSummary p={p} />}
             {!needsVerify && stage === 'contract_accept' && p.sensitive?.contract && <ContractAccept p={p} token={token} verify={verify} onDone={load} onPdf={contractPdf} />}
-            {!needsVerify && stage === 'payment' && <PixPayment p={p} token={token} verify={verify} onDone={load} />}
-            {stage === 'payment_review' && <Notice tone="info" title="Comprovante em conferência"><span className="flex items-center gap-2"><Clock className="size-4" /> Estamos conferindo a entrada do valor em nossa conta. Você será avisado assim que for confirmado.</span></Notice>}
+            {!needsVerify && stage === 'payment' && (p.sensitive?.payment?.selected === 'cartao' ? <CardPayment p={p} token={token} verify={verify} onDone={load} />
+              : p.sensitive?.payment?.selected === 'boleto' ? <BoletoPayment p={p} token={token} verify={verify} onDone={load} /> : <PixPayment p={p} token={token} verify={verify} onDone={load} />)}
+            {stage === 'payment_review' && <Notice tone="info" title="Pagamento em conferência"><span className="flex items-center gap-2"><Clock className="size-4" /> Estamos conferindo a entrada do valor em nossa conta. Você será avisado assim que for confirmado.</span></Notice>}
             {!needsVerify && (stage === 'installation' || stage === 'active') && <InstallationStatus p={p} />}
             {!needsVerify && stage === 'installation' && <VehicleRegistration p={p} token={token} verify={verify} onDone={load} />}
+            {!needsVerify && (stage === 'installation' || stage === 'active') && <BillingCenter p={p} token={token} verify={verify} onDone={load} />}
             {stage === 'active' && <p className="flex items-center justify-center gap-2 text-sm text-gold-300"><PartyPopper className="size-4" /> Obrigado por escolher a {p.company.name}!</p>}
             {!needsVerify && p.sensitive?.contract?.status === 'accepted' && <Button variant="outline" onClick={contractPdf} icon={<Download className="size-4" />}>Baixar cópia do contrato</Button>}
             {stage === 'lost' && <Notice tone="warn" title="Proposta encerrada">Fale com a nossa equipe para uma nova proposta.</Notice>}

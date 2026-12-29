@@ -29,7 +29,11 @@ export interface Proposal { contracting?: 'real' | 'demo' | 'blocked';
   sensitive: null | {
     due_day?: number | null;
     customer: any; contract: { rendered_body: string; body_sha256: string; status: string; accepted_at: string | null; template_version: number; validation_code?: string | null; evidence_sha256?: string | null; accepted_name?: string | null; accepted_document?: string | null } | null;
-    payments: { id: string; kind: string; installment: number; amount_cents: number; due_date: string | null; status: string; txid: string | null; rejection_reason: string | null }[];
+    payments: { id: string; kind: string; installment: number; amount_cents: number; due_date: string | null; status: string; txid: string | null; rejection_reason: string | null;
+      method?: string; boleto_line?: string | null; attempts?: number; last_attempt_status?: string | null; last_attempt_reason?: string | null; next_retry_at?: string | null; vehicle_id?: string | null }[];
+    payment?: { selected: import('@/shared/payments').PayMethod | null; online: boolean; retry: { max_attempts: number; interval_days: number };
+      options: { method: import('@/shared/payments').PayMethod; label: string; preferred: boolean; monthly: number | null; adhesion: number | null }[];
+      card: { status: string; brand: string; last4: string; exp: string; failed: number } | null };
     installation: { status: string; scheduled_date: string | null; scheduled_time: string | null; address: string | null } | null;
     vehicles: any[]; quote_phone?: string; pix: { key: string; key_type: string | null; beneficiary: string | null; city: string | null; instructions: string | null } | null;
   };

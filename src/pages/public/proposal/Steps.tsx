@@ -9,6 +9,8 @@ import { buildPixPayload, normalizePixKey } from '@/shared/pix';
 import { sha256Hex } from '@/shared/contract';
 import { fmtBRL } from '@/shared/money';
 import { firstChargeDate } from '@/shared/billing';
+import { PAY_LABEL, PAY_SHORT, paymentTermsText, type PayMethod } from '@/shared/payments';
+import { PaymentMethodPicker } from './PaymentSteps';
 import type { Proposal } from '@/lib/types';
 
 export const verifyKey = (t: string) => `rk_v_${t}`;
@@ -46,7 +48,7 @@ const UF = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR
 
 const DUE_DAYS = [1, 5, 10, 15, 20, 25, 30];
 const sel = 'focus-ring h-12 w-full rounded-xl border border-white/10 bg-ink-850 px-3 text-white';
-export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; token: string; verify: string; onDone: () => void }) {
+export function ContractDataForm({ p, token, verify, onDone, onPhase }: { p: Proposal; token: string; verify: string; onDone: () => void; onPhase?: (ph: 'dados' | 'pagamento') => void }) {
   const toast = useToast();
   const c = p.sensitive?.customer;
   const draftKey = `rk_draft_${token}`;
@@ -67,6 +69,11 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
   useEffect(() => { try { localStorage.setItem(draftKey, JSON.stringify(f)); } catch { /* armazenamento indisponível */ } }, [f, draftKey]);
   const [err, setErr] = useState<Record<string, string>>({});
   const [dueDay, setDueDay] = useState<number | null>(p.sensitive?.due_day ?? null);
+  const pay = p.sensitive?.payment;
+  const [method, setMethod] = useState<PayMethod | null>(pay?.selected ?? pay?.options.find((o) => o.preferred)?.method ?? null);
+  const [phase, setPhaseState] = useState<'dados' | 'pagamento'>('dados');
+  const setPhase = (ph: 'dados' | 'pagamento') => { setPhaseState(ph); onPhase?.(ph); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const chosen = pay?.options.find((o) => o.method === method) ?? null;
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const firstCharge = useMemo(() => (dueDay ? firstChargeDate(new Date().toISOString().slice(0, 10), dueDay) : null), [dueDay]);
@@ -91,12 +98,16 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
     if (f.landline && !(onlyDigits(f.landline).length >= 10)) e.landline = 'Telefone inválido';
     if (onlyDigits(f.address_zip).length !== 8) e.address_zip = 'CEP inválido';
     for (const k of ['address_street', 'address_number', 'address_district', 'address_city'] as const) if (!f[k].trim()) e[k] = 'Obrigatório';
+    setErr(e);
+    if (Object.keys(e).length) { toast('error', 'Revise os campos destacados.'); setPhase('dados'); return; }
+    if (phase === 'dados') { setPhase('pagamento'); return; }
+    if (!method) e.method = 'Escolha a forma de pagamento';
     if (!dueDay) e.due_day = 'Escolha o dia';
     setErr(e);
-    if (Object.keys(e).length) { toast('error', 'Revise os campos destacados.'); return; }
+    if (Object.keys(e).length) { toast('error', 'Escolha a forma de pagamento e o dia de vencimento.'); return; }
     setBusy(true);
     try {
-      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: dueDay, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
+      await api(`proposal/${token}`, { body: { action: 'submit_contract_data', verify, due_day: dueDay, payment_method: method, person_type: pt, person: { ...f, document: onlyDigits(f.document), responsible_document: onlyDigits(f.responsible_document),
         phone: onlyDigits(f.phone), landline: onlyDigits(f.landline), address_zip: onlyDigits(f.address_zip), gender: f.gender || null, birth_date: pj ? null : f.birth_date } } });
       try { localStorage.removeItem(draftKey); } catch { /* ok */ }
       toast('success', 'Dados enviados com sucesso!');
@@ -106,7 +117,7 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
 
   return (
     <div className="space-y-6">
-      <Card className="p-5 sm:p-6">
+      {phase === 'dados' && <Card className="p-5 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <p className="font-semibold">Cadastro do contratante</p>
           <div role="radiogroup" aria-label="Tipo de contratante" className="inline-flex rounded-xl border border-white/10 bg-ink-850 p-1 text-sm">
@@ -137,17 +148,30 @@ export function ContractDataForm({ p, token, verify, onDone }: { p: Proposal; to
             <Field label="UF"><select value={f.address_state} onChange={set('address_state')} className={sel}>{UF.map((u) => <option key={u}>{u}</option>)}</select></Field>
           </div>
         </div>
-      </Card>
-      <Card className="p-5 sm:p-6">
+      </Card>}
+      {phase === 'pagamento' && pay && <Card className="p-5 sm:p-6">
+        <p className="font-semibold">Forma de pagamento</p>
+        <p className="mt-1 mb-4 text-sm text-ink-300">Os valores já mostram o preço final de cada forma.</p>
+        <PaymentMethodPicker pay={pay} value={method} onChange={(m) => { setMethod(m); setErr(({ method: _m, ...r }) => r); }} error={err.method} />
+      </Card>}
+      {phase === 'pagamento' && <Card className="p-5 sm:p-6">
         <p className="font-semibold">Dia de vencimento das mensalidades</p>
-        <p className="mt-1 text-sm text-ink-300">A 1ª mensalidade é grátis. Os veículos são cadastrados depois da confirmação do pagamento da adesão.</p>
+        <p className="mt-1 text-sm text-ink-300">A 1ª mensalidade de cada veículo é grátis.</p>
         <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Dia de vencimento">
           {DUE_DAYS.map((d) => <button key={d} type="button" role="radio" aria-checked={dueDay === d} onClick={() => setDueDay(d)} className={cx('focus-ring h-11 min-w-14 rounded-xl border px-3 text-sm font-semibold transition', dueDay === d ? 'border-gold-500 bg-gold-500 text-black' : 'border-white/10 bg-ink-850 text-ink-100 hover:border-white/25')}>Dia {String(d).padStart(2, '0')}</button>)}
         </div>
         {err.due_day && <p className="mt-2 text-xs text-red-400">{err.due_day}</p>}
         {firstCharge && <p className="mt-3 text-sm text-ink-300">Se a instalação fosse hoje, a 1ª cobrança venceria em <span className="font-semibold text-white">{new Date(firstCharge + 'T12:00:00').toLocaleDateString('pt-BR')}</span>{dueDay === 30 ? ' (em meses mais curtos, no último dia do mês)' : ''}.</p>}
-      </Card>
-      <Button size="lg" className="w-full" loading={busy} onClick={submit}>Continuar para o contrato</Button>
+      </Card>}
+      {phase === 'pagamento' && chosen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold-500/30 bg-gold-500/[0.06] px-4 py-3 text-sm" aria-live="polite">
+          <span className="text-ink-200">{PAY_SHORT[chosen.method]}: <b className="text-white">{chosen.monthly != null ? fmtBRL(chosen.monthly) : '—'}/mês</b> · adesão <b className="text-white">{chosen.adhesion != null ? fmtBRL(chosen.adhesion) : '—'}</b> · 1ª mensalidade grátis · {p.quote.term_months} meses</span>
+        </div>
+      )}
+      <div className="flex gap-3">
+        {phase === 'pagamento' && <Button size="lg" variant="dark" onClick={() => setPhase('dados')}>Voltar</Button>}
+        <Button size="lg" className="flex-1" loading={busy} onClick={submit}>{phase === 'dados' ? 'Continuar para a forma de pagamento' : 'Conferir e assinar o contrato'}</Button>
+      </div>
       <p className="text-center text-xs text-ink-400">Seu progresso fica salvo neste aparelho e no link individual da proposta.</p>
     </div>
   );
@@ -159,13 +183,15 @@ export function PreContractSummary({ p }: { p: Proposal }) {
   if (!t) return null;
   const rows: [string, string][] = [
     ['Plano', p.quote.selected_tier === 'premium' ? 'Premium + guincho' : p.quote.selected_tier === 'mixed' ? `Por veículo: ${t.premiumUnits ?? 0} Premium + guincho, ${p.pricing.totalVehicles - (t.premiumUnits ?? 0)} Essencial` : 'Essencial'], ['Prazo', `${p.quote.term_months} meses`],
-    ['Adesão (PIX após o aceite)', fmtBRL(t.adhesion)], ['Mensalidade', `${fmtBRL(t.monthly)}/mês`], ['1ª mensalidade', 'Grátis'],
+    ['Forma de pagamento', p.sensitive?.payment?.selected ? PAY_LABEL[p.sensitive.payment.selected] : 'PIX'],
+    ['Adesão (paga após a assinatura)', fmtBRL(t.adhesion)], ['Mensalidade', `${fmtBRL(t.monthly)}/mês`], ['1ª mensalidade', 'Grátis'],
     ['Vencimento', p.sensitive?.due_day ? `Todo dia ${String(p.sensitive.due_day).padStart(2, '0')}` : '—'], ['Total do contrato', fmtBRL(t.contractTotal)],
   ];
   return (
     <Card className="p-5 sm:p-6">
       <p className="mb-3 font-semibold">Resumo das condições</p>
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">{rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 border-b border-white/5 pb-2"><dt className="text-ink-300">{k}</dt><dd className="font-semibold text-white">{v}</dd></div>)}</dl>
+      {p.sensitive?.payment?.selected && <p className="mt-3 text-xs text-ink-400">{paymentTermsText(p.sensitive.payment.selected, p.sensitive?.due_day ?? null, p.quote.term_months)}</p>}
     </Card>
   );
 }

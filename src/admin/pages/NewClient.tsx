@@ -10,15 +10,16 @@ import { fmtBRL } from '@/shared/money';
 import { maskPhone, maskDoc, onlyDigits, isCPF, isCNPJ, isEmail, normalizePhone } from '@/shared/validators';
 import { composeTier, normalizeSelection, type Selection } from '@/shared/pricing';
 import { DUE_DAYS } from '@/shared/billing';
+import { PAY_METHODS, PAY_LABEL, type PayMethod } from '@/shared/payments';
 import type { PublicConfig, Company } from '@/lib/types';
 import { PageHeader, statusText } from '../components';
 import { useAdmin } from '../ctx';
 
-const STEPS = ['Cliente', 'Veículos', 'Planos e prazo', 'Vencimento', 'Orçamento e contrato', 'Pagamento', 'Instalação'];
+const STEPS = ['Cliente', 'Veículos', 'Planos e prazo', 'Forma de pagamento', 'Orçamento e contrato', 'Pagamento', 'Instalação'];
 type Person = Record<string, string>;
 const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1980 }, (_, i) => new Date().getFullYear() + 1 - i);
 type Item = { category_id: string; quantity: number; premium: number; year?: number | null };
-interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string }
+interface Draft { pt: 'pf' | 'pj'; person: Person; items: Item[]; term: number; due: number | null; step: number; quoteId?: string; pay?: PayMethod }
 const EMPTY: Person = { name: '', trade_name: '', document: '', responsible_name: '', responsible_document: '', birth_date: '', email: '', phone: '', address_zip: '', address_street: '', address_number: '', address_complement: '', address_district: '', address_city: '', address_state: 'BA' };
 const company = (name: string): Company => ({ name, slogan: null, about: null, whatsapp: null, email: null, phone: null, city: null, state: null, instagram: null, website: null, logo_url: null, logo_light_url: null });
 
@@ -126,7 +127,7 @@ export default function NewClient() {
   const finish = async (id: string, status = 'not_started') => {
     try {
       if (status === 'not_started') await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'request_contract', term: d.term, selection: sel } });
-      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: d.due,
+      await api('admin/act', { auth: true, body: { tenant_id: tenant!.id, quote_id: id, action: 'submit_contract_data', person_type: d.pt, due_day: d.due, payment_method: d.pay ?? 'cartao',
         person: { ...p, document: onlyDigits(p.document), responsible_document: onlyDigits(p.responsible_document), phone: onlyDigits(p.phone), address_zip: onlyDigits(p.address_zip), birth_date: pj ? null : p.birth_date } } });
       setHold(null); set({ quoteId: undefined }); localStorage.removeItem(key); return true;
     } catch (e: any) { setHold(e.message); return false; }
@@ -255,6 +256,9 @@ export default function NewClient() {
         )}
         {d.step === 3 && (
           <div className="space-y-4">
+            <p className="text-sm text-ink-300">Forma de pagamento</p>
+            <Segmented value={d.pay ?? 'cartao'} onChange={(v) => set({ pay: v as PayMethod })} options={PAY_METHODS.map((m) => ({ value: m, label: PAY_LABEL[m] }))} />
+            <p className="text-xs text-ink-400">O valor final de cada forma (ex.: boleto) é recalculado pelo sistema na contratação.</p>
             <p className="text-sm text-ink-300">Dia de vencimento das mensalidades</p>
             <div className="flex flex-wrap gap-2">{DUE_DAYS.map((x) => <Button key={x} variant={d.due === x ? 'gold' : 'dark'} onClick={() => set({ due: x })}>Dia {x}</Button>)}</div>
             <div className="rounded-xl bg-white/[0.03] p-4 text-sm">

@@ -1,5 +1,11 @@
 import { supabase } from '@/lib/supabase';
 import type { PricingConfig } from '@/shared/pricing';
+import { normalizePaymentSettings } from '@/shared/payments';
+
+export function paymentPricing(raw: any) {
+  const ps = normalizePaymentSettings(raw);
+  return { paymentRules: ps.rules.filter((r) => ps.methods[r.method].enabled), preferredMethod: ps.preferred };
+}
 
 /** Monta a configuração de precificação (somente perfis com acesso a custos: proprietário/financeiro). */
 export async function loadPricingCfg(tenantId: string): Promise<{ cfg: PricingConfig; settings: any; costs: any; categories: any[]; volumeTiers: any[] } | null> {
@@ -24,6 +30,7 @@ export async function loadPricingCfg(tenantId: string): Promise<{ cfg: PricingCo
     minMarginCents: Number(st.min_margin_cents), maxVehiclesAuto: st.max_vehicles_auto, allowedTerms: st.allowed_terms,
     volumeTiers: (vt.data ?? []).map((v: any) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })),
     conventionalTerms: st.conventional_terms ?? undefined, marginHealthyBp: st.margin_healthy_bp ?? undefined, marginMinBp: st.margin_min_bp ?? undefined,
+    ...paymentPricing(st.payment_settings),
     ageSurcharges: Array.isArray(st.age_surcharges) ? st.age_surcharges.map((a: any) => ({ max_age: Number(a.max_age), monthly_cents: Number(a.monthly_cents) })) : undefined,
   };
   return { cfg, settings: st, costs: c, categories: cats.data ?? [], volumeTiers: vt.data ?? [] };

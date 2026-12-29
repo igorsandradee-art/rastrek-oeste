@@ -161,6 +161,14 @@ export default function QuoteDetail() {
                   </tr>); })}
               </tbody>
             </table>
+            {(() => { // Composição do preço (somente no painel): acréscimo por ano e diferença da forma de pagamento.
+              const ls = (snap?.tiers?.essencial?.lines ?? []).concat(snap?.tiers?.premium?.lines ?? []).filter((l: any) => l.ageSurcharge || l.paySurcharge);
+              const seen = new Set<string>(); const uniq = ls.filter((l: any) => { const k = `${l.key}${l.appliedTier}`; if (seen.has(k)) return false; seen.add(k); return true; });
+              return (q.payment_method || uniq.length) ? <div className="mt-3 rounded-xl bg-ink-850 p-3 text-xs text-ink-300">
+                <p className="mb-1 font-semibold text-ink-100">Composição da mensalidade{q.payment_method ? ` — forma: ${({ cartao: 'cartão recorrente', boleto: 'boleto', pix: 'PIX' } as any)[q.payment_method]}` : ''}</p>
+                {uniq.map((l: any) => <p key={l.key + l.appliedTier}>{l.category_name} {l.appliedTier === 'premium' ? 'Premium' : 'Essencial'}: {fmtBRL(l.unitMonthly - (l.ageSurcharge ?? 0) - (l.paySurcharge ?? 0))} base{l.ageSurcharge ? ` + ${fmtBRL(l.ageSurcharge)} ano do veículo` : ''}{l.paySurcharge ? ` ${l.paySurcharge > 0 ? '+' : '−'} ${fmtBRL(Math.abs(l.paySurcharge))} forma de pagamento` : ''} = {fmtBRL(l.unitMonthly)}/mês</p>)}
+                {!uniq.length && <p>Sem acréscimos.</p>}
+              </div> : null; })()}
             {tiers.some((t) => t === 'mixed') && <p className="mt-2 text-xs text-ink-300">Escolha do cliente: {(q.pricing.tiers.mixed.lines ?? []).map((l: any) => `${l.quantity}× ${l.category_name} ${l.appliedTier === 'premium' ? 'Premium' : 'Essencial'}`).join(' · ')}</p>}
             {snap && (['essencial', 'premium', 'mixed'] as const).filter((t) => tiers.includes(t) && snap.tiers?.[t]?.internal?.status === 'approval').map((t) => (
               <div key={t} className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200">

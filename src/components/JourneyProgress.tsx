@@ -2,7 +2,7 @@ import { Check } from 'lucide-react';
 import { cx } from './ui';
 
 /** Jornada única de contratação, igual no simulador e no link da proposta. */
-export const JOURNEY = ['Veículos', 'Planos', 'Orçamento', 'Cadastro', 'Contrato', 'Pagamento', 'Instalação'] as const;
+export const JOURNEY = ['Veículos', 'Planos', 'Orçamento', 'Cadastro', 'Forma de pagamento', 'Contrato', 'Pagamento', 'Instalação'] as const;
 
 export function JourneyProgress({ current, done = false }: { current: number; done?: boolean }) {
   return (

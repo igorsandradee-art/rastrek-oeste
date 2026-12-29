@@ -92,7 +92,7 @@ d('jornada completa do cliente', () => {
       expect(novo[t].monthly - velho[t].monthly).toBe(1000);
       expect(medio[t].monthly - velho[t].monthly).toBe(500);
       expect(novo[t].adhesion).toBe(velho[t].adhesion);
-      expect(novo[t].lines[0].ageSurcharge).toBe(1000);
+      expect(novo[t].lines[0].ageSurcharge).toBeUndefined(); // composição só no painel
     }
   });
 
@@ -176,7 +176,7 @@ d('jornada completa do cliente', () => {
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '0000', person, vehicles: await vehicles() } })).status).toBe(403);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person: { ...person, document: '11111111111' }, vehicles: await vehicles() } })).status).toBe(422);
     expect((await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', person, vehicles: await vehicles() } })).status).toBe(422); // sem dia de vencimento
-    const ok = await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', due_day: 10, person, vehicles: await vehicles() } });
+    const ok = await call(`proposal/${token}`, { body: { action: 'submit_contract_data', verify: '1234', due_day: 10, payment_method: 'pix', person, vehicles: await vehicles() } });
     expect(ok.status).toBe(200);
     expect(ok.json.ready).toBe(false); // sem modelo contratual aprovado
     expect((await call(`proposal/${token}`)).json.quote.stage).toBe('awaiting_template');
@@ -254,9 +254,9 @@ d('jornada completa do cliente', () => {
     const tk = r.json.token; const V = '2222';
     expect((await call(`proposal/${tk}`, { body: { action: "request_contract", tier: "essencial" } })).status).toBe(200);
     const person = { name: 'Ana Ficticia', birth_date: '1990-01-20', document: '11144477735', email: 'ana@exemplo.com', phone: '77911112222', address_zip: '47520000', address_street: 'Rua B', address_number: '20', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
-    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 28, person } })).status).toBe(422); // 28 não é dia permitido
-    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, person: { ...person, birth_date: '2015-01-01' } } })).status).toBe(422); // menor de idade
-    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, person } })).status).toBe(200);
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 28, payment_method: 'pix', person } })).status).toBe(422); // 28 não é dia permitido
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, payment_method: 'pix', person: { ...person, birth_date: '2015-01-01' } } })).status).toBe(422); // menor de idade
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 30, payment_method: 'pix', person } })).status).toBe(200);
     const qid = (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id;
     expect((await sb.pool.query(`select count(*)::int n from vehicles where quote_id=$1 and status='pending_data'`, [qid])).rows[0].n).toBe(2);
     // veículos só depois do pagamento
@@ -334,7 +334,7 @@ d('jornada completa do cliente', () => {
     // alterar depois de solicitar o contrato é recusado
     expect((await call(`proposal/${tk}`, { body: { action: 'set_plan', term: 12 } })).status).toBe(409);
     const person = { name: 'Bia Ficticia', birth_date: '1988-03-02', document: '52998224725', email: 'bia@exemplo.com', phone: '77933334444', address_zip: '47520000', address_street: 'Rua C', address_number: '3', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
-    const sd = await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 10, person } });
+    const sd = await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pf', due_day: 10, payment_method: 'pix', person } });
     expect(sd.status).toBe(200);
     const vs = (await sb.pool.query(`select v.tier, v.monthly_cents::int m, c.slug from vehicles v join vehicle_categories c on c.id=v.category_id where v.quote_id=$1 order by c.slug`, [q.id])).rows;
     expect(vs.map((v: any) => `${v.slug}:${v.tier}`)).toEqual(['caminhao:essencial', 'caminhonete-suv:premium', 'carro:premium', 'moto:essencial']);
@@ -394,7 +394,7 @@ d('jornada completa do cliente', () => {
     expect((await call(`proposal/${tk}`, { body: { action: 'request_contract', term: 24, selection: { i0: 0, i1: 1 } } })).status).toBe(200);
     const person = { name: 'Transportes Ficticios LTDA', trade_name: 'Transportes Ficticios', document: '11222333000181', responsible_name: 'Carla Ficticia', responsible_document: '52998224725',
       email: 'carla@exemplo.com', phone: '77955556666', address_zip: '47520000', address_street: 'Rua D', address_number: '4', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
-    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pj', due_day: 30, person } })).status).toBe(200);
+    expect((await call(`proposal/${tk}`, { body: { action: 'submit_contract_data', verify: V, person_type: 'pj', due_day: 30, payment_method: 'pix', person } })).status).toBe(200);
     const c = (await call(`proposal/${tk}`, { headers: { 'x-verify': V } })).json.sensitive.contract;
     expect(c.rendered_body).toContain(`Contrato nº ${r.json.code}`);
     expect(c.rendered_body).toContain('CNPJ: 11.222.333/0001-81');
@@ -443,7 +443,7 @@ d('jornada completa do cliente', () => {
     expect((await staffAction(tid, qid, { action: 'set_plan', term: 24, selection: { i0: 1, i1: 0 } }, meta) as any).plan).toBe('mixed');
     await staffAction(tid, qid, { action: 'request_contract', term: 24, selection: { i0: 1, i1: 0 } }, meta);
     const person = { name: 'Davi Ficticio', birth_date: '1985-05-05', document: '52998224725', email: 'davi@exemplo.com', phone: '77944443333', address_zip: '47520000', address_street: 'Rua E', address_number: '5', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' };
-    await staffAction(tid, qid, { action: 'submit_contract_data', person_type: 'pf', due_day: 5, person }, meta);
+    await staffAction(tid, qid, { action: 'submit_contract_data', person_type: 'pf', due_day: 5, payment_method: 'pix', person }, meta);
     const q = (await sb.pool.query(`select contract_status, term_months, selected_tier from quotes where id=$1`, [qid])).rows[0];
     expect([q.term_months, q.selected_tier]).toEqual([24, 'mixed']);
     expect(['awaiting_acceptance', 'awaiting_template']).toContain(q.contract_status);
@@ -478,6 +478,136 @@ d('jornada completa do cliente', () => {
     // idempotente: reinstalar não duplica
     await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [vids[1], JSON.stringify({ imei: '358000000000902' })]);
     expect((await first(vids[1])).n).toBe(24);
+  });
+
+  it('formas de pagamento: cartão recorrente (recusa, nova tentativa, troca de cartão) e boleto (2ª via, confirmação) só na demonstração; preço final por forma', async () => {
+    const { runBilling, simulateBoletoPaid } = await import('../netlify/functions/_lib/billing');
+    const tid = (await sb.pool.query(`select id from tenants where slug='rastrek-oeste'`)).rows[0].id;
+    const cat = async (slug: string) => (await sb.pool.query(`select id from vehicle_categories where slug=$1 and tenant_id=$2`, [slug, tid])).rows[0].id;
+    const Y = new Date().getFullYear();
+    const person = (name: string, doc: string) => ({ name, birth_date: '1980-01-01', document: doc, email: 'pg@exemplo.com', phone: '77955556666', address_zip: '47520000', address_street: 'Rua F', address_number: '6', address_district: 'Centro', address_city: 'Ibotirama', address_state: 'BA' });
+    const start = async (name: string, items: any[], term: number, selection: any) => {
+      const r = await call('quotes', { body: { customer_type: 'pf', contact_name: name, whatsapp: '77955556666', city: 'Ibotirama', term, consent: true, items }, ip: `10.8.0.${name.length}` });
+      expect(r.status).toBe(200);
+      const rq = await call(`proposal/${r.json.token}`, { body: { action: 'request_contract', term, selection } }); expect([rq.status, rq.json.error]).toEqual([200, undefined]);
+      return { tk: r.json.token as string, qid: (await sb.pool.query(`select id from quotes where code=$1`, [r.json.code])).rows[0].id as string };
+    };
+    const V = '6666'; const H = { 'x-verify': V };
+    let n = 0; const act = (tk: string, body: any) => call(`proposal/${tk}`, { body: { verify: V, ...body }, ip: `10.7.${Math.floor(n / 50)}.${n++ % 50}` });
+    const sign = async (tk: string, name: string, doc: string) => {
+      const c = (await call(`proposal/${tk}`, { headers: H })).json.sensitive.contract;
+      expect((await act(tk, { action: 'accept_contract', agree: true, name, document: doc, sha256: c.body_sha256 })).status).toBe(200);
+    };
+    let plateN = 0;
+    const install = async (qid: string) => {
+      const vids = (await sb.pool.query(`select id from vehicles where quote_id=$1 order by id`, [qid])).rows.map((x: any) => x.id);
+      for (const v of vids) { plateN++; await sb.pool.query(`update vehicles set plate=$2, status='pending_install' where id=$1`, [v, `PGT${plateN}B${plateN}${plateN}`]);
+        await asUser(OWNER, `select public.staff_install_vehicle($1, $2::jsonb)`, [v, JSON.stringify({ imei: `3580000077${String(plateN).padStart(5, '0')}` })]); }
+      return vids;
+    };
+    const due = async (qid: string, inst: number) => (await sb.pool.query(`select to_char(min(due_date),'YYYY-MM-DD') d from payments where quote_id=$1 and installment=$2 and kind='monthly'`, [qid, inst])).rows[0].d as string;
+    const plus = (d: string, n: number) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
+    // ---------- Cartão: carro novo (Premium) + moto (Essencial), 24 meses ----------
+    const A = await start('Clara Cartao', [{ category_id: await cat('carro'), quantity: 1, year: Y }, { category_id: await cat('moto'), quantity: 1, year: 2015 }], 24, { i0: 1, i1: 0 });
+    const g = (await call(`proposal/${A.tk}`, { headers: H })).json;
+    const opt = Object.fromEntries(g.sensitive.payment.options.map((o: any) => [o.method, o]));
+    expect(g.sensitive.payment.options.map((o: any) => o.method)).toEqual(['cartao', 'boleto', 'pix']);
+    expect(opt.boleto.monthly - opt.cartao.monthly).toBe(1000); // R$ 5,00 por veículo × 2
+    expect([opt.pix.monthly, opt.boleto.adhesion]).toEqual([opt.cartao.monthly, opt.cartao.adhesion]);
+    expect(JSON.stringify(g.pricing)).not.toMatch(/ageSurcharge|paySurcharge/); // composição só no painel
+    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, person: person('Clara Cartao', '52998224725') })).status).toBe(422); // sem forma
+    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, payment_method: 'cheque', person: person('Clara Cartao', '52998224725') })).status).toBe(422);
+    expect((await act(A.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 10, payment_method: 'cartao', person: person('Clara Cartao', '52998224725') })).status).toBe(200);
+    const qa = (await sb.pool.query(`select payment_method, monthly_total_cents::int m, contract_data->'payment_terms' pt from quotes where id=$1`, [A.qid])).rows[0];
+    expect([qa.payment_method, qa.m, qa.pt.method, qa.pt.first_month_free]).toEqual(['cartao', opt.cartao.monthly, 'cartao', true]);
+    expect(qa.pt.text).toMatch(/sem cobrança antecipada/);
+    await sign(A.tk, 'Clara Cartao', '52998224725');
+    const ev = (await sb.pool.query(`select evidence->'payment_terms'->>'method' m from contracts where quote_id=$1`, [A.qid])).rows[0].m;
+    expect(ev).toBe('cartao'); // forma registrada na evidência do aceite
+    const okCard = (last4: string, kind: 'ok' | 'decline' = 'ok') => ({ token: `demo_${kind}_${Math.random().toString(36).slice(2, 12)}x`, brand: 'visa', last4, exp_month: 12, exp_year: 2031, holder: 'CLARA CARTAO' });
+
+    // empresa real: pagamento online e confirmação simulada bloqueados
+    expect((await act(A.tk, { action: 'card_authorize', card: okCard('1111') })).status).toBe(403);
+    const adh = (await sb.pool.query(`select id from payments where quote_id=$1 and kind='adhesion'`, [A.qid])).rows[0].id;
+    await expect(sb.pool.query(`select public.gateway_confirm_payment($1, 'X', true)`, [adh])).rejects.toThrow(/demonstração/);
+    await expect(sb.pool.query(`select public.gateway_confirm_payment($1, 'X', false)`, [adh])).rejects.toThrow(/não habilitado/);
+    await expect(sb.pool.query(`update tenants set is_demo=true where slug='rastrek-oeste'`)).rejects.toThrow(/tenants_real_not_demo/);
+    // ambiente de teste isolado: libera a demonstração para exercitar o fluxo (restaurado ao final)
+    await sb.pool.query(`alter table tenants drop constraint tenants_real_not_demo; update tenants set is_demo=true where slug='rastrek-oeste'`);
+    try {
+      // número de cartão nunca é aceito pelo servidor
+      expect((await act(A.tk, { action: 'card_authorize', card: { ...okCard('1111'), token: '4111111111111111' } })).status).toBe(422);
+      // recusa do emissor: adesão não paga, tentativa registrada
+      const d1 = await act(A.tk, { action: 'card_authorize', card: okCard('0002', 'decline') });
+      expect([d1.status, d1.json.error]).toEqual([402, expect.stringMatching(/não autorizada/)]);
+      expect((await call(`proposal/${A.tk}`)).json.quote.stage).toBe('payment');
+      // aprovado: adesão confirmada (simulação), assinatura ativa, segue para instalação
+      expect((await act(A.tk, { action: 'card_authorize', card: okCard('1111') })).status).toBe(200);
+      const st = (await sb.pool.query(`select p.status, p.simulated, p.attempts, s.status ss, s.card_last4, s.card_token from payments p join payment_subscriptions s on s.quote_id=p.quote_id where p.id=$1`, [adh])).rows[0];
+      expect([st.status, st.simulated, st.attempts, st.ss, st.card_last4]).toEqual(['approved', true, 2, 'active', '1111']);
+      expect(st.card_token).not.toMatch(/\d{12,}/);
+      expect((await call(`proposal/${A.tk}`)).json.quote.stage).toBe('installation');
+      // instalação: cobrança individual por veículo, 1ª mensalidade grátis, método herdado
+      await install(A.qid);
+      const ms = (await sb.pool.query(`select installment, status, amount_cents::int a, method from payments where quote_id=$1 and kind='monthly' order by installment, amount_cents`, [A.qid])).rows;
+      expect(ms.length).toBe(48);
+      expect(ms.filter((x: any) => x.installment === 1).every((x: any) => x.status === 'waived' && x.a === 0)).toBe(true);
+      expect(ms.every((x: any) => x.method === 'cartao')).toBe(true);
+      // cobrança mensal subsequente: só a parcela vencida (nada antecipado)
+      const d2 = await due(A.qid, 2);
+      expect((await runBilling(tid, plus(d2, -1))).charged).toBe(0);
+      const r2 = await runBilling(tid, d2);
+      expect([r2.charged, r2.approved, r2.declined, r2.simulated]).toEqual([2, 2, 0, true]);
+      const cnt = async (inst: number, status: string) => (await sb.pool.query(`select count(*)::int n from payments where quote_id=$1 and installment=$2 and status=$3`, [A.qid, inst, status])).rows[0].n;
+      expect([await cnt(2, 'approved'), await cnt(3, 'awaiting')]).toEqual([2, 2]);
+      // cartão passa a recusar: nova tentativa em 3 dias, depois tentativas esgotadas → assinatura em atraso
+      await sb.pool.query(`update payment_subscriptions set card_token='demo_decline_trocado01' where quote_id=$1`, [A.qid]);
+      const d3 = await due(A.qid, 3);
+      expect((await runBilling(tid, d3)).declined).toBe(2);
+      expect((await runBilling(tid, d3)).charged).toBe(0); // aguarda o intervalo
+      const retry = (await sb.pool.query(`select to_char(max(next_retry_at),'YYYY-MM-DD') d, max(attempts) a from payments where quote_id=$1 and installment=3`, [A.qid])).rows[0];
+      expect([retry.d, retry.a]).toEqual([plus(d3, 3), 1]);
+      await runBilling(tid, plus(d3, 3)); await runBilling(tid, plus(d3, 6));
+      expect((await runBilling(tid, plus(d3, 9))).charged).toBe(0); // 3 tentativas: para de cobrar
+      expect((await sb.pool.query(`select status from payment_subscriptions where quote_id=$1`, [A.qid])).rows[0].status).toBe('past_due');
+      expect((await sb.pool.query(`select count(*)::int n from notifications where type='payment_declined' and title like '%esgotadas%'`)).rows[0].n).toBeGreaterThanOrEqual(2);
+      expect((await call(`proposal/${A.tk}`, { headers: H })).json.sensitive.payment.card.status).toBe('past_due');
+      // atualização segura do cartão: novo token, recobra as recusadas vencidas
+      await sb.pool.query(`update payments set due_date = current_date - 1 where quote_id=$1 and installment=3`, [A.qid]);
+      const up = await act(A.tk, { action: 'card_update', card: okCard('4444') });
+      expect([up.status, up.json.retried, up.json.approved]).toEqual([200, 2, 2]);
+      const s2 = (await sb.pool.query(`select status, card_last4 from payment_subscriptions where quote_id=$1`, [A.qid])).rows[0];
+      expect([s2.status, s2.card_last4]).toEqual(['active', '4444']);
+      expect((await sb.pool.query(`select count(*)::int n from payment_attempts where payment_id in (select id from payments where quote_id=$1)`, [A.qid])).rows[0].n).toBe(2 + 2 + 2 * 3 + 2);
+
+      // ---------- Boleto: carro Essencial 24 meses ----------
+      const B = await start('Bruno Boleto', [{ category_id: await cat('carro'), quantity: 1, year: 2015 }], 24, { i0: 0 });
+      const ob = Object.fromEntries((await call(`proposal/${B.tk}`, { headers: H })).json.sensitive.payment.options.map((o: any) => [o.method, o]));
+      expect((await act(B.tk, { action: 'submit_contract_data', person_type: 'pf', due_day: 5, payment_method: 'boleto', person: person('Bruno Boleto', '11144477735') })).status).toBe(200);
+      expect((await sb.pool.query(`select monthly_total_cents::int m from quotes where id=$1`, [B.qid])).rows[0].m).toBe(ob.boleto.monthly);
+      expect(ob.boleto.monthly).toBe(4290 + 500);
+      await sign(B.tk, 'Bruno Boleto', '11144477735');
+      const pb = (await call(`proposal/${B.tk}`, { headers: H })).json.sensitive.payments.find((x: any) => x.kind === 'adhesion');
+      expect([pb.method, pb.boleto_line?.slice(0, 5)]).toEqual(['boleto', '00000']); // boleto emitido no aceite (linha fictícia)
+      const v2 = await act(B.tk, { action: 'boleto_issue', payment_id: pb.id });
+      expect([v2.status, v2.json.line !== pb.boleto_line]).toEqual([200, true]); // 2ª via
+      expect((await act(A.tk, { action: 'boleto_issue', payment_id: pb.id })).status).toBe(409); // outra forma / outra proposta
+      await simulateBoletoPaid(tid, pb.id);
+      expect((await call(`proposal/${B.tk}`)).json.quote.stage).toBe('installation');
+      await install(B.qid);
+      const b2 = await due(B.qid, 2);
+      const rb = await runBilling(tid, plus(b2, -5));
+      expect(rb.boletos).toBe(1); // somente a parcela do período (emitida 5 dias antes)
+      const lines = (await sb.pool.query(`select installment, boleto_line is not null has, method, amount_cents::int a from payments where quote_id=$1 and kind='monthly' and installment in (2,3) order by installment`, [B.qid])).rows;
+      expect(lines.map((l: any) => [l.installment, l.has, l.method, l.a])).toEqual([[2, true, 'boleto', 4790], [3, false, 'boleto', 4790]]);
+      const p2 = (await sb.pool.query(`select id from payments where quote_id=$1 and installment=2`, [B.qid])).rows[0].id;
+      await simulateBoletoPaid(tid, p2);
+      expect((await sb.pool.query(`select status, simulated from payments where id=$1`, [p2])).rows[0]).toEqual({ status: 'approved', simulated: true });
+      await expect(simulateBoletoPaid(tid, p2)).rejects.toThrow(/não está em aberto/);
+    } finally {
+      await sb.pool.query(`update tenants set is_demo=false where slug='rastrek-oeste'; alter table tenants add constraint tenants_real_not_demo check (not (is_demo and slug = 'rastrek-oeste'))`);
+    }
   });
 
   it('frota grande (≥ 10) exige aprovação comercial com estoque disponível antes do contrato', async () => {

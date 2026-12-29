@@ -1,3 +1,4 @@
+import { methodSurcharge, type MethodPriceRule, type PayMethod } from './payments';
 // Motor de precificação — fonte única de verdade (usado no backend e no admin).
 // Valores em centavos inteiros; percentuais em pontos-base (100 = 1%).
 
@@ -57,6 +58,10 @@ export interface PricingConfig {
   marginMinBp?: number;
   /** Acréscimo mensal por idade do veículo (anos de uso = ano atual − ano do veículo). Vale para Essencial e Premium. */
   ageSurcharges?: AgeSurcharge[];
+  /** Diferença de preço mensal por forma de pagamento (ex.: boleto). */
+  paymentRules?: MethodPriceRule[];
+  /** Forma de pagamento usada quando a proposta não informa (preferencial). */
+  preferredMethod?: PayMethod;
 }
 export interface AgeSurcharge { max_age: number; monthly_cents: number }
 export type MarginStatus = 'healthy' | 'approval' | 'blocked';
@@ -65,6 +70,8 @@ export interface ManualOverride { key: string; tier: Tier; adhesion_cents?: numb
 export interface QuoteInput {
   items: QuoteItemInput[]; channel: Channel; term: number;
   manualDiscountBp?: number; overrides?: ManualOverride[]; now?: Date;
+  /** Forma de pagamento (cartao, boleto, pix). Sem ela, vale a preferencial. */
+  payMethod?: string | null;
 }
 
 export interface LineInternal {
@@ -79,6 +86,8 @@ export interface Line {
   unitAdhesion: number; unitMonthly: number; unitConvAdhesion: number; unitConvMonthly: number;
   /** Acréscimo mensal unitário por ano do veículo (já incluído em unitMonthly). */
   ageSurcharge?: number;
+  /** Diferença mensal unitária da forma de pagamento (já incluída em unitMonthly). */
+  paySurcharge?: number;
   discountBp: number; discountNames: string[];
   adhesion: number; monthly: number; convAdhesion: number; convMonthly: number;
   internal: LineInternal;
@@ -158,6 +167,9 @@ function unitCosts(cfg: PricingConfig, category_id: string, tier: Tier) {
   return { upfront: equipment + installation + c.freight_cents + c.blocker_cents + c.other_per_vehicle_cents, recurring };
 }
 
+/** Custo recorrente mensal estimado de um veículo ativo (mesma provisão usada na margem). */
+export const vehicleMonthlyCost = (cfg: PricingConfig, category_id: string, tier: Tier) => unitCosts(cfg, category_id, tier).recurring;
+
 /** Resultado contratual unitário = adesão + mensal×(m−1) − custos iniciais − recorrentes×m − % sobre receita. */
 export function unitContractResult(cfg: PricingConfig, category_id: string, tier: Tier, adhesion: number, monthly: number, term: number) {
   const { upfront, recurring } = unitCosts(cfg, category_id, tier);
@@ -236,6 +248,7 @@ export function ageSurchargeFor(cfg: Pick<PricingConfig, 'ageSurcharges'>, year:
 export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
   const now = input.now ?? new Date();
   const term = input.term;
+  const payMethod = input.payMethod ?? cfg.preferredMethod ?? null;
   const cats = new Map(cfg.categories.map((c) => [c.id, c]));
   const customItemKeys = input.items.filter((i) => cats.get(i.category_id)?.pricing_mode !== 'auto').map((i) => i.key);
   const autoItems = input.items.filter((i) => cats.get(i.category_id)?.pricing_mode === 'auto');
@@ -267,22 +280,24 @@ export function priceQuote(cfg: PricingConfig, input: QuoteInput): QuoteResult {
       const age = ageSurchargeFor(cfg, it.year, now);
       const p = age ? { ...res.p, monthly_cents: res.p.monthly_cents + age } : res.p;
       const conv = age ? { ...res.conv, monthly_cents: res.conv.monthly_cents + age } : res.conv;
+      // Forma de pagamento: diferença fixa ou percentual sobre a mensalidade (fora dos descontos).
+      const pay = methodSurcharge(cfg.paymentRules, payMethod, it.category_id, appliedTier, p.monthly_cents);
       const d = pickDiscounts(cfg, autoVehicles, it.category_id, input.channel, termX, now);
       const manualBp = Math.min(cfg.maxDiscountBp, Math.max(0, input.manualDiscountBp ?? 0));
       const mBp = Math.min(cfg.maxDiscountBp, d.monthlyBp + manualBp);
       const aBp = d.adhesionBp;
       const ov = input.overrides?.find((o) => o.key === it.key && o.tier === tier);
-      const unitMonthly = ov?.monthly_cents ?? applyBp(p.monthly_cents, mBp);
+      const unitMonthly = (ov?.monthly_cents ?? applyBp(p.monthly_cents, mBp)) + pay;
       const unitAdhesion = ov?.adhesion_cents ?? applyBp(p.adhesion_cents, aBp);
       const r = unitContractResult(cfg, it.category_id, appliedTier, unitAdhesion, unitMonthly, termX);
       const revenue = r.revenue;
       lines.push({
         key: it.key, category_id: it.category_id, category_name: cat.name, quantity: it.quantity, appliedTier,
         premiumFallback: tier === 'premium' && appliedTier !== 'premium',
-        unitAdhesion, unitMonthly, unitConvAdhesion: conv.adhesion_cents, unitConvMonthly: conv.monthly_cents, ageSurcharge: age,
+        unitAdhesion, unitMonthly, unitConvAdhesion: conv.adhesion_cents, unitConvMonthly: conv.monthly_cents + pay, ageSurcharge: age, paySurcharge: pay,
         discountBp: mBp, discountNames: [...d.names, ...(manualBp ? ['Condição especial'] : []), ...(ov ? ['Proposta especial'] : [])],
         adhesion: unitAdhesion * it.quantity, monthly: unitMonthly * it.quantity,
-        convAdhesion: conv.adhesion_cents * it.quantity, convMonthly: conv.monthly_cents * it.quantity,
+        convAdhesion: conv.adhesion_cents * it.quantity, convMonthly: (conv.monthly_cents + pay) * it.quantity,
         internal: {
           unitCostUpfront: r.upfront, unitRecurringMonthly: r.recurring, unitPctCosts: r.pctCosts,
           unitResult: r.result, result: r.result * it.quantity,
@@ -337,7 +352,7 @@ export function toPublic(q: QuoteResult) {
       key: l.key, category_name: l.category_name, quantity: l.quantity, appliedTier: l.appliedTier, premiumFallback: l.premiumFallback,
       unitAdhesion: l.unitAdhesion, unitMonthly: l.unitMonthly, unitConvAdhesion: l.unitConvAdhesion, unitConvMonthly: l.unitConvMonthly,
       discountBp: l.discountBp, discountNames: l.discountNames, adhesion: l.adhesion, monthly: l.monthly, convAdhesion: l.convAdhesion, convMonthly: l.convMonthly,
-      ok: l.internal.ok, ageSurcharge: l.ageSurcharge ?? 0,
+      ok: l.internal.ok,
     })),
   });
   return {

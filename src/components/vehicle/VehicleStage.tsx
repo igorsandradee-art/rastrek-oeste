@@ -41,7 +41,7 @@ export function VehicleStage({ vehicle, mode, className, towImage }: { vehicle: 
           {/* Guincho em foto (padrão da marca ou foto cadastrada pela empresa) com o mesmo veículo sobre a plataforma. */}
           <div className="absolute bottom-0 left-0 aspect-[5/2] w-full">
             <img src={towImage || '/brand/guincho.webp'} alt="Guincho do plano Premium" className="absolute inset-0 h-full w-full object-contain" loading="lazy" decoding="async" />
-            <div className="absolute bottom-[42%] left-[2%] h-[52%] w-[49%]">
+            <div className="absolute bottom-[45%] left-[14%] h-[40%] w-[39%]">
               <VehicleImage src={vehicle.image_url} kind={kind} alt={`${vehicle.name} no guincho`} className="h-full w-full" showTag={false} />
             </div>
           </div>

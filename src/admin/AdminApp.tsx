@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LifeBuoy, Boxes, Mail, LayoutDashboard, Kanban, FileText, Users, Car, BadgeCheck, FileSignature, Wallet, Wrench, BookImage, Calculator, Gift, Percent, Handshake, Megaphone, BarChart3, UserCog, Settings, Building, Bell, LogOut, Menu, X, Plus } from 'lucide-react';
+import { CreditCard, LifeBuoy, Boxes, Mail, LayoutDashboard, Kanban, FileText, Users, Car, BadgeCheck, FileSignature, Wallet, Wrench, BookImage, Calculator, Gift, Percent, Handshake, Megaphone, BarChart3, UserCog, Settings, Building, Bell, LogOut, Menu, X, Plus } from 'lucide-react';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { Logo } from '@/components/brand';
 import { Button, Field, Input, Notice, Spinner, Select, useToast, cx } from '@/components/ui';
@@ -18,6 +18,7 @@ const NewClient = P(() => import('./pages/NewClient'));
 const Vehicles = P(() => import('./pages/Vehicles'));
 const Validations = P(() => import('./pages/Validations'));
 const Contracts = P(() => import('./pages/Contracts'));
+const PaymentMethods = P(() => import('./pages/PaymentMethods'));
 const Payments = P(() => import('./pages/Payments'));
 const Installations = P(() => import('./pages/Installations'));
 const Catalog = P(() => import('./pages/Catalog'));
@@ -56,6 +57,7 @@ const NAV: { group: string; icon: any; items: NavItem[] }[] = [
   ] },
   { group: 'Financeiro', icon: Wallet, items: [
     { to: 'pagamentos', label: 'Pagamentos', icon: Wallet, roles: ['owner', 'financial', 'commercial'] },
+    { to: 'formas-pagamento', label: 'Formas de pagamento', icon: CreditCard, roles: ['owner', 'financial'] },
     { to: 'relatorios', label: 'Relatórios', icon: BarChart3, roles: ['owner', 'financial', 'commercial'] },
     { to: 'precos', label: 'Preços e custos', icon: Calculator, roles: ['owner', 'financial'] },
     { to: 'promocoes', label: 'Promoções e descontos', icon: Percent, roles: ['owner'] },
@@ -271,6 +273,7 @@ function Shell() {
             <Route path="validacoes" element={<Validations />} />
             <Route path="contratos" element={<Contracts />} />
             <Route path="pagamentos" element={<Payments />} />
+            <Route path="formas-pagamento" element={<PaymentMethods />} />
             <Route path="instalacoes" element={<Installations />} />
             <Route path="estoque" element={<Stock />} />
             <Route path="tickets" element={<Tickets />} />

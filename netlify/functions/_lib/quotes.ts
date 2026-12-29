@@ -4,6 +4,8 @@ import { normalizePhone, isCPF, isCNPJ, onlyDigits, isEmail, isPlate, normalizeP
 import { stageOf, needsPartnerValidation } from '../../../src/shared/flow';
 import { renderContract, REQUIRED_FIELDS, canonicalJson } from '../../../src/shared/contract';
 import { fmtBRL } from '../../../src/shared/money';
+import { isPayMethod, enabledMethods, PAY_LABEL, paymentTermsText, type PayMethod } from '../../../src/shared/payments';
+import { authorizeCard, updateCard, issueBoleto, gatewayFor, paymentSettings, parseCard } from './billing';
 
 type Tenant = { id: string; slug: string; name: string; code_prefix: string };
 const PARTNER_LINKS = ['none', 'xgs', 'marte', 'combo'] as const;
@@ -67,9 +69,9 @@ type ManualOpts = { manualDiscountBp?: number; overrides?: ManualOverride[]; mar
  * Calcula a proposta no prazo pedido, os demais prazos (para a troca instantânea no navegador) e a combinação
  * de planos por veículo. É a validação definitiva: tudo que é gravado ou contratado passa por aqui.
  */
-export function pricingBundle(cfg: any, items: QuoteItemInput[], channel: Channel, term: number, selection: Selection | null, manual?: ManualOpts) {
+export function pricingBundle(cfg: any, items: QuoteItemInput[], channel: Channel, term: number, selection: Selection | null, manual?: ManualOpts, payMethod?: string | null) {
   const run = (t: number) => {
-    const pr = priceQuote(cfg, { items, channel, term: t, manualDiscountBp: manual?.manualDiscountBp, overrides: manual?.overrides });
+    const pr = priceQuote(cfg, { items, channel, term: t, manualDiscountBp: manual?.manualDiscountBp, overrides: manual?.overrides, payMethod });
     if (manual?.marginOverride) for (const k of ['essencial', 'premium'] as Tier[]) {
       const tr = pr.tiers[k];
       // Nunca libera condição com prejuízo: todas as linhas precisam de resultado positivo.
@@ -268,6 +270,14 @@ function legacyVars(q: any, tr: any, customer: any, vehicles: any[], addr: strin
   };
 }
 
+/** Forma de pagamento e condições de cobrança (campos disponíveis para o modelo contratual). */
+function payVars(q: any) {
+  const m: PayMethod | null = isPayMethod(q.payment_method) ? q.payment_method : null;
+  const dd = Number(q.contract_data?.due_day) || null;
+  const forma = m ? PAY_LABEL[m] : ''; const cond = m ? paymentTermsText(m, dd, q.term_months) : '';
+  return { 'pagamento.forma': forma, 'pagamento.condicoes': cond, formaPagamento: forma, condicoesPagamento: cond };
+}
+
 export function contractVars(q: any, bundle: any, customer: any, vehicles: any[], meta?: ContractMeta) {
   const t = q.selected_tier as PlanKey;
   const tr = q.pricing.tiers[t] ?? q.pricing.tiers.mixed;
@@ -288,6 +298,7 @@ export function contractVars(q: any, bundle: any, customer: any, vehicles: any[]
     'veiculos.lista': vehicles.map((v, i) => `${i + 1}. ${[v.brand_name, v.model_name].filter(Boolean).join(' ') || v.category_name || 'Veículo'} ${v.year ?? ''} — Placa ${v.plate ?? 'a cadastrar'} — Cor ${v.color ?? '—'}${v.chassis ? ` — Chassi ${v.chassis}` : ''}${v.renavam ? ` — RENAVAM ${v.renavam}` : ''} — Plano ${PLAN(v.tier ?? t)}${v.monthly_cents != null ? ` (${fmtBRL(v.monthly_cents)}/mês)` : ''}`).join('\n'),
     'veiculos.quantidade': String(vehicles.length), beneficios: benefits, 'proposta.codigo': q.code,
     data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' }),
+    ...payVars(q),
     ...legacyVars(q, tr, customer, vehicles, addr, meta),
   };
 }
@@ -319,6 +330,23 @@ async function tryPrepareContract(q: any) {
   return true;
 }
 
+/** Formas de pagamento disponíveis com o preço final de cada uma (para a escolha) e o cartão cadastrado (somente bandeira e final). */
+async function paymentInfo(q: any, items: any[]) {
+  const sb = db();
+  const [cfg, sub] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('payment_subscriptions').select('status,card_brand,card_last4,card_exp_month,card_exp_year,failed_count').eq('quote_id', q.id).maybeSingle()]);
+  const ps = await paymentSettings(q.tenant_id);
+  const tier = (q.selected_tier ?? 'mixed') as PlanKey;
+  const keyed = items.map((i: any, idx: number) => ({ key: `i${idx}`, category_id: i.category_id, quantity: i.quantity, year: i.year ?? null }));
+  const options = q.contract_status !== 'data_pending' ? [] : enabledMethods(ps).map((m) => {
+    const t = q.is_manual ? q.pricing.tiers[tier] ?? q.pricing.tiers.mixed
+      : (pricingBundle(cfg, keyed, q.channel, q.term_months, q.plan_selection ?? null, undefined, m).pub.tiers as any)[tier];
+    return { method: m, label: PAY_LABEL[m], preferred: m === ps.preferred, monthly: t?.monthly ?? null, adhesion: t?.adhesion ?? null };
+  });
+  let online = false; try { await gatewayFor(q.tenant_id); online = true; } catch { /* bloqueado */ }
+  return { selected: q.payment_method ?? null, options, online, retry: ps.retry,
+    card: sub.data ? { status: sub.data.status, brand: sub.data.card_brand, last4: sub.data.card_last4, exp: `${String(sub.data.card_exp_month).padStart(2, '0')}/${String(sub.data.card_exp_year).slice(-2)}`, failed: sub.data.failed_count } : null };
+}
+
 export async function getProposal(token: string, verifyCode: string | null) {
   const sb = db();
   const q = await loadByToken(token);
@@ -339,12 +367,13 @@ export async function getProposal(token: string, verifyCode: string | null) {
   if (verified) {
     const [contract, payments, installation, vehicles] = await Promise.all([
       sb.from('contracts').select('rendered_body,body_sha256,status,accepted_at,template_version,validation_code,evidence_sha256,accepted_name,accepted_document').eq('quote_id', q.id).maybeSingle(),
-      sb.from('payments').select('id,kind,installment,amount_cents,due_date,status,txid,rejection_reason').eq('quote_id', q.id).order('installment'),
+      sb.from('payments').select('id,kind,installment,amount_cents,due_date,status,txid,rejection_reason,method,boleto_line,attempts,last_attempt_status,last_attempt_reason,next_retry_at,vehicle_id').eq('quote_id', q.id).order('installment'),
       sb.from('installations').select('status,scheduled_date,scheduled_time,address').eq('quote_id', q.id).maybeSingle(),
       sb.from('vehicles').select('id,quote_item_id,category_name,brand_name,model_name,year,plate,plate_missing_reason,color,chassis,renavam,engine,nickname,status,doc_paths').eq('quote_id', q.id).order('created_at'),
     ]);
     const customer = q.customer_id ? (await sb.from('customers').select('person_type,name,trade_name,document,responsible_name,responsible_document,email,phone,address_zip,address_street,address_number,address_complement,address_district,address_city,address_state').eq('id', q.customer_id).single()).data : null;
     sensitive = {
+      payment: await paymentInfo(q, items.data ?? []),
       customer, contract: contract.data, payments: payments.data ?? [], installation: installation.data, vehicles: vehicles.data ?? [], due_day: q.contract_data?.due_day ?? null, quote_phone: onlyDigits(q.whatsapp),
       pix: s.pix_key ? { key: s.pix_key, key_type: s.pix_key_type, beneficiary: s.pix_beneficiary, city: s.pix_city, instructions: s.pix_instructions } : null,
     };
@@ -374,7 +403,7 @@ export async function getProposal(token: string, verifyCode: string | null) {
   };
 }
 
-async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null }, event?: (changed: boolean, sel: Selection) => [string, string, unknown] | null) {
+async function reprice(q: any, opts: { term?: number; channel?: string; selection?: Selection | null; payMethod?: PayMethod }, event?: (changed: boolean, sel: Selection) => [string, string, unknown] | null) {
   const sb = db();
   const [cfg, itemsR] = await Promise.all([loadPricingConfig(q.tenant_id), sb.from('quote_items').select('id,category_id,quantity,year,sort').eq('quote_id', q.id).order('sort')]);
   const items = must(itemsR) as any[];
@@ -383,13 +412,15 @@ async function reprice(q: any, opts: { term?: number; channel?: string; selectio
   const channel = (opts.channel ?? q.channel) as any;
   const keyed = items.map((i, idx) => ({ id: i.id, key: `i${idx}`, category_id: i.category_id, quantity: i.quantity, year: i.year ?? null }));
   const selection = opts.selection !== undefined ? opts.selection : (q.plan_selection ?? q.pricing?.selection ?? null);
-  const { pr, pub, sel } = pricingBundle(cfg, keyed, channel, term, selection, undefined);
+  const payMethod = opts.payMethod ?? q.payment_method ?? null;
+  const { pr, pub, sel } = pricingBundle(cfg, keyed, channel, term, selection, undefined, payMethod);
   const plan = q.selected_tier as PlanKey | null;
   const tierOk = (k: PlanKey) => !!(pr.tiers as any)[k]?.available;
   const changed = term !== q.term_months || channel !== q.channel || JSON.stringify(sel) !== JSON.stringify(q.plan_selection ?? {});
   const now = new Date().toISOString();
   await Promise.all([
     sb.from('quotes').update({
+      ...(opts.payMethod ? { payment_method: opts.payMethod } : {}),
       pricing: pub, plan_selection: sel, term_months: term, channel, valid_until: new Date(Date.now() + cfg.settings.proposal_validity_days * DAY).toISOString(),
       quote_status: pr.customItemKeys.length || !(pr.tiers.essencial.available || pr.tiers.premium.available) ? 'custom_analysis' : q.quote_status === 'expired' ? 'generated' : q.quote_status,
       ...(plan ? totalsFor(pr, tierOk(plan) ? plan : null) : {}),
@@ -404,7 +435,7 @@ async function reprice(q: any, opts: { term?: number; channel?: string; selectio
     // Histórico gravado junto (sem ida extra ao banco).
     ...(() => { const e = event?.(changed, sel); return e ? [logEvent(q.tenant_id, q.id, e[0], e[1], e[2])] : []; })(),
   ]);
-  Object.assign(q, { pricing: pub, plan_selection: sel, term_months: term, channel });
+  Object.assign(q, { pricing: pub, plan_selection: sel, term_months: term, channel, ...(opts.payMethod ? { payment_method: opts.payMethod } : {}) });
   return pr;
 }
 
@@ -438,7 +469,7 @@ function vehicleFields(v: any) {
     renavam: optStr(v.renavam, 20), engine: optStr(v.engine, 40), nickname: optStr(v.nickname, 40) } };
 }
 
-const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm',
+const BLOCKED_ACTIONS = new Set(['request_contract', 'accept_conventional', 'submit_contract_data', 'accept_contract', 'proof_upload_url', 'proof_confirm', 'card_authorize', 'card_update', 'boleto_issue',
   'submit_vehicle', 'vehicle_doc_upload_url', 'vehicle_doc_confirm']);
 /** Bloqueado salvo se BLOCK_CONTRACTING=false for definido explicitamente. */
 export const contractingBlocked = () => (process.env.BLOCK_CONTRACTING ?? 'true') !== 'false';
@@ -590,6 +621,13 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
       if (zip.length !== 8) errs.push('CEP inválido');
       for (const f of ['address_street', 'address_number', 'address_district', 'address_city']) if (!str(p[f], 120)) errs.push('Endereço incompleto');
       const uf = str(p.address_state, 2).toUpperCase(); if (!/^[A-Z]{2}$/.test(uf)) errs.push('UF inválida');
+      const ps = await paymentSettings(tenantId);
+      const payMethod = body.payment_method;
+      if (!isPayMethod(payMethod) || !ps.methods[payMethod].enabled) errs.push('Escolha a forma de pagamento');
+      // Preço final da forma escolhida (ex.: boleto) antes de registrar veículos e contrato.
+      if (!errs.length && !q.is_manual && payMethod !== q.payment_method) await reprice(q, { payMethod: payMethod as PayMethod });
+      else if (!errs.length && q.is_manual) must(await sb.from('quotes').update({ payment_method: payMethod }).eq('id', q.id));
+      q.payment_method = payMethod;
       const items = must(await sb.from('quote_items').select('*').eq('quote_id', q.id).order('sort')) as any[];
       const expected = items.reduce((s, i) => s + i.quantity, 0);
       // Veículos podem ser cadastrados agora ou depois da aprovação do pagamento (ficha individual).
@@ -604,7 +642,7 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
         if (!items.find((i) => i.id === v.quote_item_id)) errs.push('Veículo não pertence à proposta');
       }
       const dueDay = Number(body.due_day);
-      const dd = ((await sb.from('tenant_settings').select('due_days').eq('tenant_id', tenantId).single()).data as any)?.due_days ?? [1, 5, 10, 15, 20, 25, 30];
+      const dd = ps.due_days;
       if (!dd.includes(dueDay)) errs.push('Escolha o dia de vencimento das mensalidades');
       if (errs.length) throw new HttpError(422, [...new Set(errs)].join('. '));
       // Verifica distribuição por item
@@ -647,8 +685,12 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
         const r = await sb.from('vehicles').insert(vrows.slice(i, i + 500));
         if (r.error) throw new HttpError(r.error.code === '23505' ? 409 : 500, r.error.code === '23505' ? 'Placa ou chassi já cadastrado em outro contrato' : 'Falha ao registrar veículos');
       }
-      must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, due_day: dueDay, submitted_at: new Date().toISOString() } }).eq('id', q.id));
-      q.customer_id = customerId; q.contract_data = { ...(q.contract_data ?? {}), due_day: dueDay };
+      const fresh = (await sb.from('quotes').select('pricing,selected_tier,adhesion_total_cents,monthly_total_cents,contract_total_cents').eq('id', q.id).single()).data as any;
+      Object.assign(q, fresh);
+      const payment_terms = { method: payMethod, label: PAY_LABEL[payMethod as PayMethod], adhesion_cents: fresh.adhesion_total_cents, monthly_cents: fresh.monthly_total_cents,
+        due_day: dueDay, first_month_free: true, per_vehicle: true, text: paymentTermsText(payMethod as PayMethod, dueDay, q.term_months) };
+      must(await sb.from('quotes').update({ customer_id: customerId, document, contract_data: { person: customerRow, due_day: dueDay, payment_method: payMethod, payment_terms, submitted_at: new Date().toISOString() } }).eq('id', q.id));
+      q.customer_id = customerId; q.contract_data = { ...(q.contract_data ?? {}), due_day: dueDay, payment_method: payMethod, payment_terms };
       const ready = await tryPrepareContract(q);
       if (!ready) {
         must(await sb.from('quotes').update({ contract_status: 'awaiting_template' }).eq('id', q.id));
@@ -675,17 +717,42 @@ async function runAction(q: any, body: any, meta: { ip_hash: string; user_agent:
         template_id: c.template_id, template_version: c.template_version, validation_code: c.validation_code, quote_code: q.code,
         signer: { name: acceptedName, document: doc, document_matches: doc === customer.document ? 'contratante' : 'responsavel_legal' },
         identity_checks: ['link_individual_com_token', 'codigo_whatsapp_cadastrado', 'documento_confere_com_cadastro', 'nome_informado'],
-        express_consent: 'Declaro que li e concordo com o contrato e o Termo de Adesão', ip_hash: meta.ip_hash, user_agent: meta.user_agent.slice(0, 300) };
+        express_consent: 'Declaro que li e concordo com o contrato e o Termo de Adesão', ip_hash: meta.ip_hash, user_agent: meta.user_agent.slice(0, 300),
+        payment_terms: q.contract_data?.payment_terms ?? null };
       must(await sb.from('contracts').update({ status: 'accepted', accepted_at: at, accepted_ip_hash: meta.ip_hash, accepted_user_agent: meta.user_agent.slice(0, 300),
         accepted_name: acceptedName, accepted_document: doc, evidence, evidence_sha256: sha256(canonicalJson(evidence)) }).eq('id', c.id));
       const txid = `${q.code}ADS`.replace(/[^A-Za-z0-9]/g, '').slice(0, 25);
+      const method: PayMethod = isPayMethod(q.payment_method) ? q.payment_method : 'pix';
       const pay = await sb.from('payments').insert({ tenant_id: tenantId, quote_id: q.id, contract_id: c.id, customer_id: q.customer_id, kind: 'adhesion', installment: 0,
-        amount_cents: q.adhesion_total_cents, txid }).select('id').single();
+        amount_cents: q.adhesion_total_cents, txid, method }).select('*').single();
       if (pay.error && pay.error.code !== '23505') throw new HttpError(500, 'Falha ao gerar pagamento');
+      // Boleto da adesão emitido junto com o aceite (somente onde há provedor; sem ele, segue a conferência manual).
+      if (method === 'boleto' && pay.data) { try { await issueBoleto(q, pay.data, await gatewayFor(tenantId)); } catch { /* sem provedor: emissão manual */ } }
       must(await sb.from('quotes').update({ contract_status: 'accepted', payment_status: 'awaiting', pipeline_stage: 'pagamento' }).eq('id', q.id));
       await logEvent(tenantId, q.id, 'contract_accepted', 'Contrato aceito eletronicamente', { sha256: c.body_sha256 });
-      await notify(tenantId, 'contract_accepted', 'Contrato aceito', `${acceptedName} — ${q.code}. Aguardando pagamento PIX da adesão.`, `/admin/orcamentos/${q.id}`);
+      await notify(tenantId, 'contract_accepted', 'Contrato aceito', `${acceptedName} — ${q.code}. Aguardando pagamento da adesão (${PAY_LABEL[method]}).`, `/admin/orcamentos/${q.id}`);
       return { ok: true };
+    }
+    case 'card_authorize':
+    case 'card_update': {
+      await requireVerify(q, verify);
+      if (q.payment_method !== 'cartao') throw new HttpError(409, 'A forma de pagamento escolhida não é cartão');
+      const card = parseCard(body);
+      if (action === 'card_authorize') {
+        if (q.contract_status !== 'accepted') throw new HttpError(409, 'Assine o contrato antes do pagamento');
+        await rateLimit(`card:${q.id}`, 8, 3600);
+        return authorizeCard(q, card);
+      }
+      await rateLimit(`cardupd:${q.id}`, 8, 3600);
+      return updateCard(q, card);
+    }
+    case 'boleto_issue': {
+      await requireVerify(q, verify);
+      if (q.payment_method !== 'boleto') throw new HttpError(409, 'A forma de pagamento escolhida não é boleto');
+      await rateLimit(`boleto:${q.id}`, 20, 3600);
+      const pay = (await sb.from('payments').select('*').eq('id', str(body.payment_id, 40)).eq('quote_id', q.id).maybeSingle()).data as any;
+      if (!pay || pay.status !== 'awaiting') throw new HttpError(409, 'Esta cobrança não está em aberto');
+      return { ok: true, ...(await issueBoleto(q, pay, await gatewayFor(tenantId))) };
     }
     case 'proof_upload_url': {
       await requireVerify(q, verify);

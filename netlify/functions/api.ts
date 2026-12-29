@@ -1,4 +1,5 @@
 import type { Context } from '@netlify/functions';
+import { runBilling, simulateBoletoPaid } from './_lib/billing';
 import { db, json, HttpError, resolveTenant, readJson, clientIp, ipHash, rateLimit, must, loadPricingConfig, str, optStr, sha256 } from './_lib/core';
 import { deliverOutbox } from './_lib/email';
 import { createQuote, validateQuoteInput, getProposal, proposalAction, regenerateLink, validateContractCode, adminContractPreview, staffAction, quoteContractPreview, isDemoTenant } from './_lib/quotes';
@@ -124,6 +125,16 @@ async function adminRoute(req: Request, path: string) {
     const who = await staff(req, tenantId, ['owner']);
     await rateLimit(`emails:${who.uid}`, 30, 3600);
     return json(await deliverOutbox(tenantId));
+  }
+  if (path === 'admin/billing/run') {
+    // Rotina de cobrança (cartão recorrente e emissão de boletos). Só existe provedor simulado, na empresa de demonstração.
+    await staff(req, tenantId, ['owner', 'financial']);
+    const asOf = /^\d{4}-\d{2}-\d{2}$/.test(str(body.as_of, 10)) ? str(body.as_of, 10) : undefined;
+    return json(await runBilling(tenantId, asOf));
+  }
+  if (path === 'admin/billing/boleto-paid') {
+    await staff(req, tenantId, ['owner', 'financial']);
+    return json(await simulateBoletoPaid(tenantId, str(body.payment_id, 40)));
   }
   if (path === 'admin/link') {
     await staff(req, tenantId, ['owner', 'commercial']);

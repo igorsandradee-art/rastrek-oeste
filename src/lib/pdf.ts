@@ -135,9 +135,9 @@ export async function proposalPdf(p: Proposal, mode: 'compare' | 'essencial' | '
       row('Adesão única', (t) => fmtBRL(t.adhesion)),
       ...(hasDisc ? [row('Mensalidade convencional', (t) => fmtBRL(t.convMonthly))] : []),
       row('Mensalidade', (t) => fmtBRL(t.monthly)),
-      ...(hasDisc ? [row('Economia mensal', (t) => fmtBRL(t.monthlySavings)), row(`Economia no contrato (${q.term_months} meses)`, (t) => fmtBRL(t.contractSavings))] : []),
+      ...(hasDisc ? [row('Economia mensal', (t) => fmtBRL(t.monthlySavings))] : []),
       row('1ª mensalidade', () => 'Grátis (campanha)'),
-      row(`Total do contrato (${q.term_months} meses)`, (t) => fmtBRL(t.contractTotal)),
+      row('Prazo', () => `${q.term_months} meses`),
     ];
     autoTable(doc, {
       startY: y, head: [['', ...tiers.map(tierName)]], body, theme: 'grid', margin: { left: M, right: M },

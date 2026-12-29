@@ -1,3 +1,4 @@
+import { normalizePaymentSettings } from '../../../src/shared/payments';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { PricingConfig } from '../../../src/shared/pricing';
@@ -61,6 +62,12 @@ export async function resolveTenant(req: Request): Promise<{ id: string; slug: s
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 
+/** Regras de preço por forma de pagamento (somente modalidades habilitadas) e modalidade preferencial. */
+export function paymentPricing(raw: any) {
+  const ps = normalizePaymentSettings(raw);
+  return { paymentRules: ps.rules.filter((r) => ps.methods[r.method].enabled), preferredMethod: ps.preferred };
+}
+
 export async function loadPricingConfig(tenantId: string): Promise<PricingConfig & { settings: any }> {
   const sb = db();
   const [settings, cats, prices, costs, ccosts, discounts, tiers] = await Promise.all([
@@ -86,6 +93,7 @@ export async function loadPricingConfig(tenantId: string): Promise<PricingConfig
     minMarginCents: Number(s.min_margin_cents), maxVehiclesAuto: s.max_vehicles_auto, allowedTerms: s.allowed_terms,
     volumeTiers: ((tiers.data ?? []) as any[]).map((v) => ({ ...v, adhesion_cents: Number(v.adhesion_cents), monthly_cents: Number(v.monthly_cents), monthly_24_cents: v.monthly_24_cents == null ? null : Number(v.monthly_24_cents) })),
     conventionalTerms: s.conventional_terms ?? undefined, marginHealthyBp: s.margin_healthy_bp ?? undefined, marginMinBp: s.margin_min_bp ?? undefined,
+    ...paymentPricing(s.payment_settings),
     ageSurcharges: Array.isArray(s.age_surcharges) ? s.age_surcharges.map((a: any) => ({ max_age: Number(a.max_age), monthly_cents: Number(a.monthly_cents) })) : undefined,
   };
 }
