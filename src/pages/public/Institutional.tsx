@@ -5,7 +5,7 @@ import { Download, ArrowRight, Share2 } from 'lucide-react';
 import { useConfig } from '@/lib/config';
 import { PublicHeader, PublicFooter, WhatsAppFab, BenefitIcon, PartnerMark } from '@/components/brand';
 import { Button, Spinner, useToast } from '@/components/ui';
-import { Silhouette } from '@/components/vehicle/VehicleArt';
+import { VehicleImage, normalizeKind } from '@/components/vehicle/VehicleArt';
 
 export default function Institutional() {
   const { config: cfg } = useConfig();
@@ -47,7 +47,7 @@ export default function Institutional() {
           </div>
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {cfg.categories.slice(0, 8).map((c) => (
-              <div key={c.id} className="rounded-2xl bg-ink-900 p-4 text-center"><Silhouette kind={(c.kind as any) ?? 'car'} className="mx-auto h-14 w-full" /><p className="mt-2 text-sm">{c.name}</p></div>
+              <div key={c.id} className="rounded-2xl bg-ink-900 p-4 text-center"><VehicleImage src={c.generic_image_url} kind={normalizeKind(c.kind)} alt={c.name} className="mx-auto h-20 w-full" showTag={false} /><p className="mt-2 text-sm">{c.name}</p></div>
             ))}
           </div>
           <p className="mt-2 text-right text-[10px] uppercase tracking-wide text-ink-300">Imagens ilustrativas</p>

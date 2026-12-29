@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X, ArrowRight, ArrowLeft, Satellite, RadioTower, Smartphone, MapPin, Wrench, PackageCheck, ShieldAlert, Wifi, Lock, Building2, Cpu, Signal } from 'lucide-react';
 import { Logo, BenefitIcon, PartnerMark } from '@/components/brand';
-import { Silhouette } from '@/components/vehicle/VehicleArt';
+import { VehicleImage } from '@/components/vehicle/VehicleArt';
 import { Badge } from '@/components/ui';
 import { useConfig } from '@/lib/config';
 import type { PublicConfig } from '@/lib/types';
@@ -65,7 +65,7 @@ function slides(cfg: PublicConfig | null): Slide[] {
           <p className="mt-6 max-w-2xl text-lg text-ink-300">Rastreamento e monitoramento de veículos com atendimento local{c?.city ? ` em ${c.city}${c.state ? `-${c.state}` : ''}` : ''}, para motos, carros, caminhonetes, caminhões e frotas.</p>
           {c?.address && <p className="mt-4 flex items-center gap-2 text-sm text-ink-400"><Building2 className="size-4 text-gold-400" />{c.address}{c.city ? ` — ${c.city}/${c.state ?? ''}` : ''}</p>}
           <motion.div className="mx-auto mt-10 w-full max-w-md" initial={{ x: -300, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 50, damping: 14, delay: 0.3 }}>
-            <Silhouette kind="car" className="w-full" />
+            <VehicleImage kind="car" alt="Carro protegido pela Rastrek Oeste" className="aspect-[2/1] w-full" showTag={false} />
           </motion.div>
         </>
       ),

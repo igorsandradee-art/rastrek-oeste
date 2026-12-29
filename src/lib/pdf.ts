@@ -3,7 +3,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Silhouette, normalizeKind } from '@/components/vehicle/VehicleArt';
+import { Silhouette, normalizeKind, kindPhoto } from '@/components/vehicle/VehicleArt';
 import { fmtBRL } from '@/shared/money';
 import { fmtDoc, fmtPhone } from '@/shared/validators';
 import type { Proposal, PublicConfig, Benefit, Company } from './types';
@@ -32,6 +32,8 @@ async function toPng(src: string, w = 600): Promise<{ data: string; ratio: numbe
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 async function vehiclePng(url: string | null, kind: string) {
   if (url) { const r = await toPng(url); if (r) return { ...r, generic: false }; }
+  const photo = kindPhoto(normalizeKind(kind));
+  if (photo) { const r = await toPng(photo, 480); if (r) return { ...r, generic: true }; }
   const svg = renderToStaticMarkup(createElement(Silhouette, { kind: normalizeKind(kind) })).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200"');
   const r = await toPng(svgUrl(svg), 480);
   return r ? { ...r, generic: true } : null;
