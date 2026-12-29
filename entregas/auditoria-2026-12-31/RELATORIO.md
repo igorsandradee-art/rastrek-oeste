@@ -60,7 +60,22 @@ Você pediu: *"Garantir que a gratuidade inicial seja respeitada também na data
 2. **Autorizar só na ativação** (depois da instalação). O risco é o cliente não ter limite depois que o técnico já instalou.
 3. **Pré-autorização com captura na ativação.** Você proibiu usá-la como garantia permanente, e a validade costuma ser curta: só como ponte de poucos dias, se o banco permitir.
 
-**Nenhuma alternativa foi implementada.** Hoje o sistema mostra ao cliente: *"A data da 1ª parcela na fatura segue as regras do seu cartão"*. Preciso que você escolha uma opção depois de confirmar com o banco.
+**Nenhuma alternativa foi implementada.** Hoje o sistema mostra ao cliente: *"A data da 1ª parcela na fatura segue as regras do seu cartão"*. 
+
+**Decisão do dono (29/12/2026): confirmar primeiro com o Banco Efí.** Nada foi alterado no sistema. O cartão parcelado continua indisponível para a empresa real até a confirmação. Com a resposta do banco, escolhe-se entre a opção 1 (carência, se existir) e a opção 2 (autorizar na ativação).
+
+**Perguntas para levar ao Banco Efí** (por escrito, de preferência no contrato ou na proposta comercial):
+1. A conta aceita **venda parcelada lojista** no cartão em **11x e 23x**? Qual o máximo de parcelas, e ele varia por bandeira ou emissor?
+2. Existe **carência na 1ª parcela**, ou seja, é possível definir que a 1ª parcela só entre na fatura depois de 30 a 45 dias da autorização? Se não existir, em quantos dias a 1ª parcela costuma entrar?
+3. O valor total da compra **ocupa o limite inteiro** do cartão do cliente no momento da autorização?
+4. Quais as **taxas** (MDR) do parcelado em 11x e 23x, e a **taxa fixa** por transação?
+5. **Repasse:** o lojista recebe parcela a parcela (a cada 30 dias) ou pode antecipar? Com qual custo?
+6. O **estorno parcial** de uma compra parcelada é permitido (ex.: cancelar 1 veículo)? Como ele aparece na fatura do cliente: reduz as últimas parcelas ou gera crédito?
+7. Há **parcela mínima** em reais?
+8. A API oferece **tokenização do cartão** (sem guardar número nem CVV) e **aviso automático (webhook) assinado** para aprovação, recusa, estorno e contestação?
+9. Qual a **validade de uma pré-autorização** e se ela pode ser capturada parcelada? (Só como ponte de poucos dias; não será usada como garantia do contrato.)
+
+Quando você tiver as respostas, basta preencher o *Máximo de parcelas* e as taxas em *Formas de pagamento* e me informar o resto. A integração só será feita com a sua autorização.
 
 ### 0.4 Capacidades do Banco Efí pendentes de confirmação (nada foi presumido)
 
@@ -328,7 +343,7 @@ O preço final de cada forma de pagamento aparece na escolha da forma. O total d
 
 ## 14. Pendências e bloqueios
 
-0. **Decidir a gratuidade × data da 1ª parcela (seção 0.3)** e **confirmar com o Banco Efí** as capacidades da seção 0.4.
+0. **Levar ao Banco Efí as perguntas da seção 0.3** (decisão do dono em 29/12/2026). Com as respostas, escolher entre carência e autorizar na ativação.
 0b. **Revisão jurídica:** a cláusula de parcelamento no cartão (anexo) e o aditivo de troca de forma depois do aceite.
 1. **Migração `20261230000100` não aplicada em produção.** Precisa da sua autorização, junto com a publicação.
 2. **Netlify bloqueado:** nada publicado.
