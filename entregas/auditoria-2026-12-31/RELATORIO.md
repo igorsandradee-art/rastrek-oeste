@@ -90,6 +90,8 @@ Nada foi alterado no código por esta decisão: o sistema já segue os itens 2, 
 >
 > Gostaria também de receber a tabela de taxas comerciais, informações sobre eventuais mensalidades e a documentação técnica para integração. Obrigado!
 
+Versão revisada da mensagem, pronta para copiar: `mensagem-banco-efi.md`. Acrescenta o detalhe dos 30 dias **por veículo**, uma venda parcelada por veículo, a parcela mínima, as contestações (chargeback) e a tarifa de cada forma.
+
 Quando as respostas chegarem: preencher *Máximo de parcelas* e taxas em *Formas de pagamento* e seguir para a etapa de integração bancária, que só será feita com autorização do dono.
 
 ### 0.4 Capacidades do Banco Efí pendentes de confirmação (nada foi presumido)
